@@ -18,6 +18,25 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
 
     // Полифил для старых WebView (ctx.roundRect появился в Chrome 99+)
+    private val polyfill = """
+        <script>
+        if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.roundRect) {
+            CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+                if (typeof r === 'undefined') r = 0;
+                if (Array.isArray(r)) r = r[0] || 0;
+                r = Math.max(0, Math.min(r, w / 2, h / 2));
+                this.moveTo(x + r, y);
+                this.arcTo(x + w, y, x + w, y + h, r);
+                this.arcTo(x + w, y + h, x, y + h, r);
+                this.arcTo(x, y + h, x, y, r);
+                this.arcTo(x, y, x + w, y, r);
+                this.closePath();
+                return this;
+            };
+        }
+        </script>
+    """.trimIndent()
+
     // Облегчение для слабых ТВ: убираем блюры, свечения и тяжёлые эффекты
     private val perfPatch = """
         <style>
@@ -108,17 +127,20 @@ class MainActivity : Activity() {
 
         val html = assets.open("index.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
 
+        val sizeRegex = Regex(
+            """canvas\.width\s*=\s*window\.innerWidth;\s*canvas\.height\s*=\s*window\.innerHeight;"""
+        )
+        val scaledSize =
+            "var __k = Math.min(1, 1280 / window.innerWidth);" +
+            " canvas.width = Math.round(window.innerWidth * __k);" +
+            " canvas.height = Math.round(window.innerHeight * __k);"
+
         val patched = html
-            .replaceFirst("<head>", "<head>\n$polyfill\n$perfPatch")
+            .replaceFirst("<head>", "<head>\n" + polyfill + "\n" + perfPatch)
             // Непрозрачный контекст: браузеру не нужно смешивать канвас с фоном
             .replace("canvas.getContext('2d')", "canvas.getContext('2d', { alpha: false })")
             // Ограничиваем внутреннее разрешение канваса до ~720p (растягивается на весь экран)
-            .replace(
-                "canvas.width = window.innerWidth;\n        canvas.height = window.innerHeight;",
-                "var __k = Math.min(1, 1280 / window.innerWidth);\n" +
-                "        canvas.width = Math.round(window.innerWidth * __k);\n" +
-                "        canvas.height = Math.round(window.innerHeight * __k);"
-            )
+            .replace(sizeRegex) { scaledSize }
 
         webView.loadDataWithBaseURL(
             "https://tvarcade.local/",
