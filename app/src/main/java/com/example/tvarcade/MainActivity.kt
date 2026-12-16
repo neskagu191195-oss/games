@@ -505,6 +505,7 @@ private const val MAX_PU = 8
 private const val MAX_DV = 8
 private const val MAX_PT = 14
 private const val MAX_RG = 10
+private const val MAX_AS = 8
 
 class ShooterGame(private val app: App) {
     val id = "shooter"
@@ -568,6 +569,25 @@ class ShooterGame(private val app: App) {
     private val dvHp = IntArray(MAX_DV)
     private val dvRow = IntArray(MAX_DV)
     private var dN = 0
+
+    // ---- астероиды
+    private val asx = FloatArray(MAX_AS)
+    private val asy = FloatArray(MAX_AS)
+    private val asvx = FloatArray(MAX_AS)
+    private val asvy = FloatArray(MAX_AS)
+    private val asr = FloatArray(MAX_AS)
+    private val asHp = IntArray(MAX_AS)
+    private var asN = 0
+    private var asT = 6f
+
+    // ---- золотое НЛО (награда)
+    private var ufoOn = false
+    private var ufoX = 0f
+    private var ufoY = 215f
+    private var ufoDir = 1f
+    private var ufoHp = 1
+    private var ufoT = 15f
+    private var ufoPh = 0f
 
     // ---- босс
     private var bossOn = false
@@ -734,6 +754,10 @@ class ShooterGame(private val app: App) {
         total = 1
         ebN = 0
         dN = 0
+        asN = 0
+        asT = 6f
+        ufoOn = false
+        ufoT = 12f + Random.nextFloat() * 10f
         bossOn = false
         offX = 0f
         offY = -260f
@@ -742,7 +766,7 @@ class ShooterGame(private val app: App) {
         diveT = 6f
         waveStr = "Уровень $wave"
         if (wave % 5 == 0) {
-            bossMax = 80 + wave * 14
+            bossMax = 60 + wave * 10
             bossHp = bossMax
             bossOn = true
             bossIn = false
@@ -847,6 +871,8 @@ class ShooterGame(private val app: App) {
         for (idx in eHp.indices) if (eHp[idx] > 0) hurtGrid(idx, 12)
         for (j in 0 until dN) if (dvHp[j] > 0) hurtDiver(j, 12)
         if (bossOn) hurtBoss(30)
+        for (j in 0 until asN) hurtAst(j, 99)
+        if (ufoOn) hurtUfo(99)
         addRing(sx, sy, 2200f, C_CYAN)
         invuln = max(invuln, 1f)
     }
@@ -932,6 +958,12 @@ class ShooterGame(private val app: App) {
             val dy = dvy[j] - y
             if (dx * dx + dy * dy < rr) hurtDiver(j, dmg)
         }
+        for (j in 0 until asN) {
+            val dx = asx[j] - x
+            val dy = asy[j] - y
+            if (asHp[j] > 0 && dx * dx + dy * dy < (r + asr[j]) * (r + asr[j])) hurtAst(j, dmg)
+        }
+        if (ufoOn && abs(ufoX - x) < 56f + r && abs(ufoY - y) < 28f + r) hurtUfo(dmg)
         if (bossOn && abs(bossX - x) < 190f + r * 0.5f && abs(bossY - y) < 80f + r * 0.5f) hurtBoss(dmg)
     }
 
@@ -1120,8 +1152,9 @@ class ShooterGame(private val app: App) {
 
     private fun bossFan(n: Int, step: Float, sp: Float) {
         val half = (n - 1) / 2f
+        val off = (Random.nextFloat() - 0.5f) * 0.16f
         for (k in 0 until n) {
-            val a = (k - half) * step
+            val a = (k - half) * step + off
             addEnemyBullet(bossX, bossY + 60f, sin(a) * sp, cos(a) * sp, C_PINK)
         }
     }
@@ -1144,32 +1177,137 @@ class ShooterGame(private val app: App) {
             return
         }
         bossT += dt
-        bossX = 960f + sin(bossT * 0.8f) * 620f
+        bossX = 960f + sin(bossT * 0.6f) * 620f
         bossY = 230f + sin(bossT * 1.7f) * 24f
         val frac = bossHp.toFloat() / bossMax
         val ph = if (frac > 0.66f) 0 else if (frac > 0.33f) 1 else 2
-        val sp = 340f + wave * 6f
+        val sp = 270f + wave * 4f
         bossShootT -= dt
         if (bossShootT <= 0f) {
             when (ph) {
-                0 -> { bossFan(5, 0.28f, sp); bossShootT = 1.5f }
-                1 -> { bossFan(7, 0.22f, sp); bossAimed(sp + 80f); bossShootT = 1.1f }
-                else -> { bossFan(9, 0.2f, sp); bossAimed(sp + 120f); bossShootT = 0.9f }
+                0 -> { bossFan(3, 0.4f, sp); bossShootT = 2.2f }
+                1 -> {
+                    bossFan(4, 0.38f, sp)
+                    if (Random.nextFloat() < 0.5f) bossAimed(sp * 0.9f)
+                    bossShootT = 1.9f
+                }
+                else -> { bossFan(5, 0.34f, sp); bossAimed(sp * 0.9f); bossShootT = 1.6f }
             }
             sfx.play(S_SHOOT, 0.3f, 0.6f)
         }
         if (ph == 2) {
             spiralT -= dt
             if (spiralT <= 0f) {
-                spiralT = 0.11f
-                val a = sin(bossT * 2.2f) * 1.25f
-                addEnemyBullet(bossX, bossY + 60f, sin(a) * 300f, cos(a) * 300f, C_PINK)
-                addEnemyBullet(bossX, bossY + 60f, -sin(a) * 300f, cos(a) * 300f, C_PINK)
+                spiralT = 0.35f
+                val a = sin(bossT * 1.6f) * 1.2f
+                addEnemyBullet(bossX, bossY + 60f, sin(a) * 230f, cos(a) * 230f, C_PINK)
             }
         }
     }
 
     // ================================================================ пули
+
+    // ---- астероиды и золотое НЛО
+
+    private fun hurtAst(j: Int, dmg: Int) {
+        if (asHp[j] <= 0) return
+        asHp[j] -= dmg
+        if (asHp[j] <= 0) {
+            fx.burst(asx[j], asy[j], 0xFF9AA5B8.toInt(), 16, 300f, 1.2f)
+            sfx.play(S_BOOM, 0.35f, 1.3f)
+            shake(0.04f)
+            score += 15
+            if (Random.nextFloat() < 0.12f) spawnPower(asx[j], asy[j])
+        } else {
+            fx.burst(asx[j], asy[j], 0xFFBFC8D8.toInt(), 3, 160f, 0.6f)
+            sfx.play(S_HIT, 0.25f, 1.1f)
+        }
+    }
+
+    private fun removeAst(j: Int) {
+        asN--
+        asx[j] = asx[asN]; asy[j] = asy[asN]; asvx[j] = asvx[asN]; asvy[j] = asvy[asN]
+        asr[j] = asr[asN]; asHp[j] = asHp[asN]
+    }
+
+    private fun hurtUfo(dmg: Int) {
+        if (!ufoOn) return
+        ufoHp -= dmg
+        if (ufoHp <= 0) {
+            ufoOn = false
+            ufoT = 18f + Random.nextFloat() * 12f
+            registerKill(ufoX, ufoY, 200 + wave * 20, C_YELLOW, 0f)
+            popup(ufoX, ufoY - 50f, "БОНУС!", C_YELLOW)
+            spawnPower(ufoX - 50f, ufoY)
+            spawnPower(ufoX + 50f, ufoY)
+        } else {
+            fx.burst(ufoX, ufoY, C_YELLOW, 4, 200f, 0.7f)
+            sfx.play(S_HIT, 0.3f, 1.6f)
+        }
+    }
+
+    private fun updateHazards(dt: Float) {
+        val calm = !bossOn && wave >= 2 && offY >= 0f && clearDelay <= 0f
+        if (calm) {
+            asT -= dt
+            if (asT <= 0f) {
+                asT = max(3f, 8f - wave * 0.4f) * (0.7f + 0.6f * Random.nextFloat())
+                if (asN < MAX_AS) {
+                    val r = 30f + Random.nextFloat() * 25f
+                    asx[asN] = 100f + Random.nextFloat() * (VW - 200f)
+                    asy[asN] = -r
+                    asvx[asN] = (Random.nextFloat() - 0.5f) * 120f
+                    asvy[asN] = 190f + Random.nextFloat() * 120f
+                    asr[asN] = r
+                    asHp[asN] = 2 + (r / 25f).toInt()
+                    asN++
+                }
+            }
+            if (!ufoOn) {
+                ufoT -= dt
+                if (ufoT <= 0f) {
+                    ufoOn = true
+                    ufoDir = if (Random.nextBoolean()) 1f else -1f
+                    ufoX = if (ufoDir > 0f) -80f else VW + 80f
+                    ufoY = 215f
+                    ufoHp = 4 + wave / 3
+                    ufoPh = 0f
+                    sfx.play(S_ALERT, 0.3f, 1.5f)
+                }
+            }
+        }
+        var j = 0
+        while (j < asN) {
+            asx[j] += asvx[j] * dt
+            asy[j] += asvy[j] * dt
+            var remove = asHp[j] <= 0 || asy[j] > VH + 80f || asx[j] < -100f || asx[j] > VW + 100f
+            if (!remove) {
+                val dx = asx[j] - sx
+                val dy = asy[j] - sy
+                val rr = asr[j] + 32f
+                if (dx * dx + dy * dy < rr * rr) {
+                    if (shield > 0f) {
+                        hurtAst(j, 99)
+                        remove = true
+                    } else if (invuln <= 0f) {
+                        hitPlayer()
+                        hurtAst(j, 99)
+                        remove = true
+                    }
+                }
+            }
+            if (remove) removeAst(j) else j++
+        }
+        if (ufoOn) {
+            ufoPh += dt
+            ufoX += ufoDir * 320f * dt
+            ufoY = 215f + sin(ufoPh * 3f) * 18f
+            if ((ufoDir > 0f && ufoX > VW + 100f) || (ufoDir < 0f && ufoX < -100f)) {
+                ufoOn = false
+                ufoT = 14f + Random.nextFloat() * 10f
+            }
+        }
+    }
 
     private fun splashR(): Float = 100f + 20f * wLevel
 
@@ -1236,6 +1374,22 @@ class ShooterGame(private val app: App) {
                 if (pierce) pbl[i] = 100 + j else return true
             }
         }
+        for (j in 0 until asN) {
+            if (asHp[j] <= 0) continue
+            if (pierce && pbl[i] == 300 + j) continue
+            val dx = x - asx[j]
+            val dy = y - asy[j]
+            if (dx * dx + dy * dy < (asr[j] + 8f) * (asr[j] + 8f)) {
+                if (k == 2) { explode(x, y, splashR(), pbd[i]); return true }
+                hurtAst(j, pbd[i])
+                if (pierce) pbl[i] = 300 + j else return true
+            }
+        }
+        if (ufoOn && !(pierce && pbl[i] == 400) && abs(x - ufoX) < 56f && abs(y - ufoY) < 28f) {
+            if (k == 2) { explode(x, y, splashR(), pbd[i]); return true }
+            hurtUfo(pbd[i])
+            if (pierce) pbl[i] = 400 else return true
+        }
         if (bossOn && !(pierce && pbl[i] == 200) && abs(x - bossX) < 190f && abs(y - bossY) < 80f) {
             if (k == 2) { explode(x, y, splashR(), pbd[i]); return true }
             hurtBoss(pbd[i])
@@ -1301,6 +1455,7 @@ class ShooterGame(private val app: App) {
         // враги
         if (bossOn) updateBoss(dt) else updateGrid(dt)
         updateDivers(dt)
+        updateHazards(dt)
 
         // пули игрока
         var i = 0
@@ -1534,6 +1689,28 @@ class ShooterGame(private val app: App) {
             c.disc(0f, -4f, 9f, 0xFFFFFFFF.toInt())
             c.disc(0f, -2f, 4.5f, C_DARK)
             c.restore()
+        }
+
+        // астероиды
+        for (j in 0 until asN) {
+            if (asHp[j] <= 0) continue
+            val r = asr[j]
+            c.disc(asx[j], asy[j], r, 0xFF6B7488.toInt())
+            c.disc(asx[j] + r * 0.12f, asy[j] + r * 0.12f, r * 0.85f, 0xFF59627A.toInt())
+            c.disc(asx[j] - r * 0.3f, asy[j] - r * 0.25f, r * 0.22f, 0xFF3F465A.toInt())
+            c.disc(asx[j] + r * 0.35f, asy[j] + r * 0.1f, r * 0.16f, 0xFF3F465A.toInt())
+            c.disc(asx[j] - r * 0.05f, asy[j] + r * 0.45f, r * 0.18f, 0xFF3F465A.toInt())
+        }
+
+        // золотое НЛО
+        if (ufoOn) {
+            c.disc(ufoX, ufoY + 6f, 70f, alphaOf(C_YELLOW, 0.15f))
+            c.rbox(ufoX - 50f, ufoY - 2f, 100f, 28f, 14f, 0xFFFFD740.toInt())
+            c.disc(ufoX, ufoY - 4f, 24f, alphaOf(C_CYAN, 0.85f))
+            for (k in -1..1) {
+                val on = ((ufoPh * 6f).toInt() + k) % 2 == 0
+                c.disc(ufoX + k * 28f, ufoY + 12f, 5f, if (on) 0xFFFFFFFF.toInt() else 0xFFB8860B.toInt())
+            }
         }
 
         if (bossOn) drawBoss(c)
@@ -1922,7 +2099,8 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
             c.label(text, 0f, 15f, 46f, C_TEXT)
             c.restore()
         }
-        c.label("Каждый 5-й уровень — босс!", 100f, 915f, 34f, C_AMBER, Paint.Align.LEFT)
+        c.label("Каждый 5-й уровень — босс!", 100f, 905f, 34f, C_AMBER, Paint.Align.LEFT)
+        c.label("Золотое НЛО — гарантированные бонусы", 100f, 955f, 30f, C_YELLOW, Paint.Align.LEFT)
 
         // справочник оружия и бонусов
         c.rbox(800f, 90f, 1020f, 900f, 36f, C_PILL)
