@@ -29,6 +29,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -38,14 +39,13 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /*
- * TV ARCADE: нативная версия (без WebView).
+ * КОСМОС: нативная версия (без WebView), только космический шутер.
  *
- * Вся графика рисуется в виртуальных координатах 1920x1080 и масштабируется под экран,
- * поэтому на 1080p и 4K всё выглядит одинаково и помещается целиком.
+ * Вся графика рисуется в виртуальных координатах 1920x1080 и масштабируется под экран.
+ * Внутреннее разрешение отрисовки задают RENDER_W / RENDER_H (сейчас 1920x1080,
+ * телевизор сам растягивает картинку на 4K).
  *
- * Внутреннее разрешение отрисовки задают RENDER_W / RENDER_H. Сейчас 1920x1080:
- * телевизор сам растягивает картинку на 4K аппаратно, это не нагружает процессор.
- * Если приставка мощная и нужна более чёткая картинка, поставьте 2560 x 1440 или 3840 x 2160.
+ * Управление:  стрелки — полёт, огонь автоматический, OK — бомба, Назад — пауза.
  */
 
 private const val VW = 1920f
@@ -65,16 +65,16 @@ private const val K_PAUSE = 7
 // ---------------------------------------------------------------- звуки
 private const val S_NAV = 0
 private const val S_SELECT = 1
-private const val S_BOUNCE = 2
-private const val S_BRICK = 3
-private const val S_SCORE = 4
-private const val S_SHOOT = 5
-private const val S_BOOM = 6
-private const val S_OVER = 7
-private const val S_POWER = 8
-private const val S_DROP = 9
-private const val S_LINE = 10
-private const val S_HIT = 11
+private const val S_SHOOT = 2
+private const val S_BOOM = 3
+private const val S_OVER = 4
+private const val S_POWER = 5
+private const val S_HIT = 6
+private const val S_SCORE = 7
+private const val S_BOMB = 8
+private const val S_LASER = 9
+private const val S_MISSILE = 10
+private const val S_ALERT = 11
 private const val S_COUNT = 12
 
 // ---------------------------------------------------------------- состояния
@@ -99,28 +99,51 @@ private val C_PURPLE = 0xFFB388FF.toInt()
 private val C_YELLOW = 0xFFFFEA00.toInt()
 private val C_PILL = 0xCC101828.toInt()
 private val C_DIM = 0xCC03050A.toInt()
+private val C_DARK = 0xFF05080D.toInt()
 
-private val ICON_ROWS = intArrayOf(C_RED, C_AMBER, C_ACCENT)
-private val BRICK_COLORS = intArrayOf(C_RED, C_AMBER, C_YELLOW, C_ACCENT, C_CYAN, C_PURPLE)
 private val ENEMY_COLORS = intArrayOf(C_RED, C_AMBER, C_YELLOW, C_ACCENT, C_CYAN, C_PURPLE)
-private val TET_COLORS = intArrayOf(
-    0, 0xFF00E5FF.toInt(), 0xFFFFEA00.toInt(), 0xFFD500F9.toInt(), 0xFF00E676.toInt(),
-    0xFFFF1744.toInt(), 0xFF2979FF.toInt(), 0xFFFF9100.toInt()
-)
-private val ICON_TET = intArrayOf(
-    -1, -1, 3, 0, -1, 3, 1, -1, 3, 0, 0, 3,
-    -2, 0, 7, -2, 1, 7, -1, 1, 7, 0, 1, 7,
-    1, 0, 4, 1, 1, 4, 1, 2, 4
-)
 
-// ---------------------------------------------------------------- раскладка меню
-private const val CARD_W = 400f
-private const val CARD_H = 560f
-private const val CARD_Y = 225f
-private const val BTN_W = 380f
-private const val BTN_H = 88f
-private const val BTN_Y = 880f
-private const val BTN_X0 = 560f
+// ---------------------------------------------------------------- оружие и бонусы
+private const val W_BLASTER = 0
+private const val W_SPREAD = 1
+private const val W_LASER = 2
+private const val W_MISSILE = 3
+private const val P_SHIELD = 4
+private const val P_LIFE = 5
+private const val P_BOMB = 6
+private const val P_RAPID = 7
+private const val P_X2 = 8
+private const val P_DRONE = 9
+
+private val W_NAMES = arrayOf("Бластер", "Веер", "Лазер", "Ракеты")
+private val W_COLORS = intArrayOf(C_CYAN, C_AMBER, C_PURPLE, C_RED)
+private val FIRE_INT = floatArrayOf(0.17f, 0.27f, 0.13f, 0.45f)
+
+private val P_NAMES = arrayOf(
+    "Бластер", "Веер", "Лазер", "Ракеты", "Щит", "Жизнь", "Бомба", "Скорострельность", "Очки x2", "Дроны"
+)
+private val P_LET = arrayOf("Б", "В", "Л", "Р", "Щ", "+", "БМ", ">>", "x2", "Д")
+private val P_DESC = arrayOf(
+    "Классика, до 3 стволов",
+    "Веер пуль, до 7 лучей",
+    "Пробивает всех врагов",
+    "Самонаведение и взрыв",
+    "Защита на 8 секунд",
+    "Ещё одна жизнь",
+    "OK — очищает экран",
+    "Быстрый огонь 10 сек",
+    "Двойные очки 12 сек",
+    "Два помощника 14 сек"
+)
+private val P_COLORS = intArrayOf(
+    C_CYAN, C_AMBER, C_PURPLE, C_RED,
+    0xFF4FC3F7.toInt(), C_ACCENT, C_YELLOW, C_PINK, 0xFFFF9100.toInt(), 0xFF69F0AE.toInt()
+)
+private val P_WEIGHTS = intArrayOf(9, 9, 9, 9, 12, 4, 12, 12, 12, 12)
+private const val P_WEIGHT_SUM = 100
+
+private val SHAPE_NAMES = arrayOf("Строй", "Клин", "Шахматы", "Рамка", "Пирамида")
+private val COMBO_STR = arrayOf("", "КОМБО x1", "КОМБО x2", "КОМБО x3", "КОМБО x4", "КОМБО x5")
 
 // ---------------------------------------------------------------- рисование
 private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -128,7 +151,6 @@ private val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STR
 private val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
 private val starP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 private val pathA = Path()
-private val pathB = Path()
 
 private fun alphaOf(color: Int, a: Float): Int {
     val na = ((color ushr 24) * a).toInt().coerceIn(0, 255)
@@ -178,15 +200,6 @@ private fun Canvas.ring(x: Float, y: Float, r: Float, color: Int, sw: Float) {
     drawCircle(x, y, r, lineP)
 }
 
-private fun Canvas.pline(p: Path, color: Int, sw: Float) {
-    lineP.shader = null
-    lineP.strokeCap = Paint.Cap.ROUND
-    lineP.strokeJoin = Paint.Join.ROUND
-    lineP.color = color
-    lineP.strokeWidth = sw
-    drawPath(p, lineP)
-}
-
 private fun Canvas.pfill(p: Path, color: Int) {
     fillP.shader = null
     fillP.color = color
@@ -216,7 +229,7 @@ private fun Canvas.heart(cx: Float, cy: Float, r: Float, color: Int) {
 
 private fun Canvas.pill(x: Float, y: Float, w: Float, lab: String, value: String) {
     rbox(x, y, w, 96f, 24f, C_PILL)
-    rline(x, y, w, 96f, 24f, 0x22FFFFFF.toInt(), 2f)
+    rline(x, y, w, 96f, 24f, 0x22FFFFFF, 2f)
     label(lab, x + 24f, y + 34f, 22f, C_MUTED, Paint.Align.LEFT)
     label(value, x + 24f, y + 80f, 50f, C_TEXT, Paint.Align.LEFT)
 }
@@ -232,56 +245,12 @@ private fun Canvas.keyHint(cx: Float, y: Float, cap: String, text: String) {
     label(text, x0 + capW + 18f, y, 30f, C_MUTED, Paint.Align.LEFT)
 }
 
-private fun Canvas.tetCell(x: Float, y: Float, s: Float, color: Int, a: Float = 1f) {
-    rbox(x + 1.5f, y + 1.5f, s - 3f, s - 3f, s * 0.18f, alphaOf(color, a))
-    rbox(x + 4f, y + 4f, s - 8f, (s - 8f) * 0.38f, s * 0.1f, alphaOf(0xFFFFFFFF.toInt(), 0.28f * a))
-}
-
-private fun Canvas.icon(idx: Int, cx: Float, cy: Float, accent: Int) {
-    when (idx) {
-        0 -> {
-            for (r in 0 until 3) {
-                for (c in 0 until 4) {
-                    rbox(cx - 90f + c * 47f, cy - 75f + r * 26f, 40f, 18f, 5f, ICON_ROWS[r])
-                }
-            }
-            disc(cx + 20f, cy + 25f, 13f, 0xFFFFFFFF.toInt())
-            rbox(cx - 60f, cy + 65f, 120f, 18f, 9f, accent)
-        }
-        1 -> {
-            pathB.rewind()
-            pathB.moveTo(cx - 85f, cy + 45f)
-            pathB.lineTo(cx - 35f, cy + 45f)
-            pathB.lineTo(cx - 35f, cy - 15f)
-            pathB.lineTo(cx + 35f, cy - 15f)
-            pathB.lineTo(cx + 35f, cy + 45f)
-            pline(pathB, 0xFF00994D.toInt(), 38f)
-            pline(pathB, accent, 24f)
-            disc(cx + 35f, cy + 45f, 26f, accent)
-            disc(cx + 27f, cy + 52f, 6f, 0xFFFFFFFF.toInt())
-            disc(cx + 43f, cy + 52f, 6f, 0xFFFFFFFF.toInt())
-            disc(cx + 85f, cy - 30f, 14f, C_RED)
-        }
-        2 -> {
-            val s = 38f
-            var i = 0
-            while (i < ICON_TET.size) {
-                tetCell(cx + ICON_TET[i] * s - s / 2f, cy + 8f + ICON_TET[i + 1] * s - s / 2f, s, TET_COLORS[ICON_TET[i + 2]])
-                i += 3
-            }
-        }
-        else -> {
-            for (i in 0 until 3) rbox(cx - 100f + i * 70f, cy - 80f, 60f, 36f, 12f, ENEMY_COLORS[i])
-            rbox(cx - 3f, cy - 25f, 6f, 28f, 3f, C_CYAN)
-            pathB.rewind()
-            pathB.moveTo(cx, cy + 15f)
-            pathB.lineTo(cx + 42f, cy + 88f)
-            pathB.lineTo(cx, cy + 70f)
-            pathB.lineTo(cx - 42f, cy + 88f)
-            pathB.close()
-            pfill(pathB, accent)
-        }
-    }
+private fun Canvas.pickupIcon(t: Int, x: Float, y: Float) {
+    val col = P_COLORS[t]
+    disc(x, y, 36f, alphaOf(col, 0.22f))
+    disc(x, y, 24f, col)
+    val s = P_LET[t]
+    if (s.length > 1) label(s, x, y + 8f, 22f, C_DARK) else label(s, x, y + 10f, 30f, C_DARK)
 }
 
 // ---------------------------------------------------------------- вспомогательные классы
@@ -376,7 +345,7 @@ class Starfield(
 }
 
 class Particles {
-    private val cap = 360
+    private val cap = 480
     private val x = FloatArray(cap)
     private val y = FloatArray(cap)
     private val vx = FloatArray(cap)
@@ -492,20 +461,20 @@ class Sfx(ctx: Context) {
             .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        pool = SoundPool.Builder().setMaxStreams(8).setAudioAttributes(attrs).build()
+        pool = SoundPool.Builder().setMaxStreams(10).setAudioAttributes(attrs).build()
         val defs = arrayOf(
             listOf(Note(520f, 0.04f, 0, 0.35f)),                                           // NAV
             listOf(Note(523f, 0.07f, 3, 0.5f), Note(784f, 0.12f, 3, 0.5f)),                // SELECT
-            listOf(Note(330f, 0.06f, 3, 0.55f)),                                           // BOUNCE
-            listOf(Note(760f, 0.08f, 3, 0.5f, 520f)),                                      // BRICK
-            listOf(Note(660f, 0.07f, 0, 0.5f), Note(990f, 0.13f, 0, 0.5f)),                // SCORE
             listOf(Note(900f, 0.07f, 1, 0.16f, 420f)),                                     // SHOOT
             listOf(Note(170f, 0.3f, 4, 0.6f)),                                             // BOOM
             listOf(Note(300f, 0.18f, 2, 0.4f, 200f), Note(220f, 0.18f, 2, 0.4f, 150f), Note(150f, 0.4f, 2, 0.4f, 70f)), // OVER
             listOf(Note(500f, 0.06f, 0, 0.5f), Note(750f, 0.06f, 0, 0.5f), Note(1100f, 0.12f, 0, 0.5f)), // POWER
-            listOf(Note(180f, 0.09f, 3, 0.7f, 90f)),                                       // DROP
-            listOf(Note(440f, 0.07f, 0, 0.5f), Note(660f, 0.07f, 0, 0.5f), Note(880f, 0.07f, 0, 0.5f), Note(1320f, 0.16f, 0, 0.5f)), // LINE
-            listOf(Note(220f, 0.1f, 2, 0.45f, 90f))                                        // HIT
+            listOf(Note(220f, 0.1f, 2, 0.45f, 90f)),                                       // HIT
+            listOf(Note(660f, 0.07f, 0, 0.5f), Note(990f, 0.13f, 0, 0.5f)),                // SCORE
+            listOf(Note(420f, 0.5f, 2, 0.6f, 40f), Note(110f, 0.5f, 4, 0.7f)),             // BOMB
+            listOf(Note(1400f, 0.06f, 2, 0.14f, 700f)),                                    // LASER
+            listOf(Note(300f, 0.12f, 4, 0.25f)),                                           // MISSILE
+            listOf(Note(440f, 0.14f, 1, 0.3f), Note(330f, 0.14f, 1, 0.3f), Note(440f, 0.14f, 1, 0.3f), Note(330f, 0.14f, 1, 0.3f)) // ALERT
         )
         for (i in 0 until S_COUNT) {
             try {
@@ -528,39 +497,35 @@ class Sfx(ctx: Context) {
     }
 }
 
-// ---------------------------------------------------------------- базовый класс игры
+// ================================================================ ИГРА: КОСМОС
 
-abstract class Game(protected val app: App) {
-    abstract val id: String
-    abstract val title: String
-    abstract val tag1: String
-    abstract val tag2: String
-    abstract val hint: String
-    abstract val accent: Int
+private const val MAX_PB = 64
+private const val MAX_EB = 120
+private const val MAX_PU = 8
+private const val MAX_DV = 8
+private const val MAX_PT = 14
+private const val MAX_RG = 10
 
+class ShooterGame(private val app: App) {
+    val id = "shooter"
     var score = 0
     var over = false
-    var lives = -1
+    var lives = 3
+    var wave = 1
+        private set
 
     private var shownScore = -1
     private var scoreStr = "0"
     private var shownBest = -1
     private var bestStr = "0"
 
-    protected val input: Input get() = app.input
-    protected val sfx: Sfx get() = app.sfx
-    protected val fx: Particles get() = app.fx
+    private val input: Input get() = app.input
+    private val sfx: Sfx get() = app.sfx
+    private val fx: Particles get() = app.fx
 
-    abstract fun reset()
-    abstract fun update(dt: Float)
-    abstract fun draw(c: Canvas)
-    open fun onPress(k: Int) {}
+    private fun shake(t: Float) { if (t > app.shake) app.shake = t }
 
-    protected fun add(p: Int) { score += p }
-
-    protected fun shake(t: Float) { if (t > app.shake) app.shake = t }
-
-    protected fun scoreText(): String {
+    private fun scoreText(): String {
         if (shownScore != score) {
             shownScore = score
             scoreStr = score.toString()
@@ -568,7 +533,7 @@ abstract class Game(protected val app: App) {
         return scoreStr
     }
 
-    protected fun bestText(): String {
+    private fun bestText(): String {
         val best = max(app.records.get(id), score)
         if (best != shownBest) {
             shownBest = best
@@ -577,1187 +542,785 @@ abstract class Game(protected val app: App) {
         return bestStr
     }
 
-    protected fun hud(c: Canvas, info: String) {
-        c.pill(60f, 34f, 270f, "СЧЁТ", scoreText())
-        c.pill(350f, 34f, 270f, "РЕКОРД", bestText())
-        if (lives >= 0) {
-            val w = 70f + max(lives, 3) * 46f
-            c.rbox(640f, 34f, w, 96f, 24f, C_PILL)
-            c.rline(640f, 34f, w, 96f, 24f, 0x22FFFFFF.toInt(), 2f)
-            for (i in 0 until lives) c.heart(640f + 46f + i * 46f, 80f, 15f, C_RED)
-        }
-        c.label(info, 1860f, 98f, 40f, C_MUTED, Paint.Align.RIGHT)
-        if (hint.isNotEmpty()) c.label(hint, 960f, 1046f, 28f, alphaOf(C_MUTED, 0.9f))
-    }
-}
-
-// ================================================================ ИГРА 1: АРКАНОИД
-
-class ArkanoidGame(app: App) : Game(app) {
-    override val id = "arkanoid"
-    override val title = "Арканоид"
-    override val tag1 = "Разбивайте блоки"
-    override val tag2 = "неоновым мячом"
-    override val hint = "Влево / вправо — платформа        OK — запустить мяч        Назад — пауза"
-    override val accent = C_CYAN
-
-    private val cols = 12
-    private val rows = 6
-    private val bw = 135f
-    private val bh = 40f
-    private val gap = 10f
-    private val bx0 = 90f
-    private val by0 = 215f
-    private val padY = 950f
-    private val padH = 26f
-    private val ballR = 14f
-    private val wallL = 60f
-    private val wallR = 1860f
-    private val wallT = 150f
-
-    private val hp = IntArray(cols * rows)
-    private var left = 0
-    private var level = 1
-    private var info = "Уровень 1"
-    private var padX = 960f
-    private var padVx = 0f
-    private var padW = 240f
-    private var bx = 0f
-    private var by = 0f
-    private var vx = 0f
-    private var vy = 0f
-    private var speed = 640f
-    private var stuck = true
-    private val trail = FloatArray(32)
-    private var trailN = 0
-    private val bg = LinearGradient(0f, 0f, 0f, VH, 0xFF0E1A33.toInt(), 0xFF05070D.toInt(), Shader.TileMode.CLAMP)
-
-    override fun reset() {
-        score = 0
-        over = false
-        lives = 3
-        level = 1
-        info = "Уровень 1"
-        padW = 240f
-        padX = 960f
-        padVx = 0f
-        buildLevel()
-        resetBall()
-    }
-
-    private fun buildLevel() {
-        left = 0
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                var h = 1
-                when (level % 4) {
-                    1 -> if (r >= 5) h = 0
-                    2 -> if (r == 0) h = 2
-                    3 -> {
-                        if (r in 1..4 && (r + c) % 2 == 0) h = 0
-                        if (r == 0) h = 2
-                    }
-                    else -> {
-                        if (c < r || c > cols - 1 - r) h = 0
-                        if (r == 0) h = 2
-                    }
-                }
-                if (level >= 5 && h > 0 && r < 2) h = 2
-                hp[r * cols + c] = h
-                if (h > 0) left++
-            }
-        }
-    }
-
-    private fun resetBall() {
-        stuck = true
-        trailN = 0
-        speed = min(1000f, 640f + (level - 1) * 45f)
-        vx = 0f
-        vy = 0f
-        bx = padX
-        by = padY - ballR - 2f
-    }
-
-    override fun onPress(k: Int) {
-        if ((k == K_OK || k == K_UP) && stuck) {
-            stuck = false
-            val a = (Random.nextFloat() - 0.5f) * 0.6f
-            vx = sin(a) * speed
-            vy = -cos(a) * speed
-            sfx.play(S_SELECT, 0.6f)
-        }
-    }
-
-    private fun pushTrail() {
-        if (trailN < 16) trailN++
-        for (i in trailN - 1 downTo 1) {
-            trail[i * 2] = trail[(i - 1) * 2]
-            trail[i * 2 + 1] = trail[(i - 1) * 2 + 1]
-        }
-        trail[0] = bx
-        trail[1] = by
-    }
-
-    private fun normalizeBall() {
-        val m = sqrt(vx * vx + vy * vy)
-        if (m < 1f) {
-            vx = 0f
-            vy = -speed
-            return
-        }
-        vx = vx / m * speed
-        vy = vy / m * speed
-        val minVy = speed * 0.28f
-        if (abs(vy) < minVy) {
-            vy = if (vy < 0f) -minVy else minVy
-            val rest = sqrt(speed * speed - vy * vy)
-            vx = if (vx < 0f) -rest else rest
-        }
-    }
-
-    private fun hitBrick(i: Int, x0: Float, y0: Float, row: Int) {
-        hp[i]--
-        val col = BRICK_COLORS[row]
-        if (hp[i] <= 0) {
-            left--
-            add((rows - row) * 10)
-            fx.burst(x0 + bw / 2f, y0 + bh / 2f, col, 14, 340f)
-            sfx.play(S_BRICK, 0.8f, 0.9f + Random.nextFloat() * 0.4f)
-            shake(0.05f)
-        } else {
-            fx.burst(x0 + bw / 2f, y0 + bh / 2f, 0xFFFFFFFF.toInt(), 5, 200f, 0.7f)
-            sfx.play(S_HIT, 0.5f, 1.4f)
-        }
-    }
-
-    private fun step(dt: Float) {
-        bx += vx * dt
-        by += vy * dt
-        if (bx - ballR < wallL) {
-            bx = wallL + ballR
-            vx = abs(vx)
-            sfx.play(S_BOUNCE, 0.5f)
-        } else if (bx + ballR > wallR) {
-            bx = wallR - ballR
-            vx = -abs(vx)
-            sfx.play(S_BOUNCE, 0.5f)
-        }
-        if (by - ballR < wallT) {
-            by = wallT + ballR
-            vy = abs(vy)
-            sfx.play(S_BOUNCE, 0.5f)
-        }
-        // платформа
-        if (vy > 0f && by + ballR >= padY && by - ballR <= padY + padH &&
-            bx >= padX - padW / 2f - ballR * 0.6f && bx <= padX + padW / 2f + ballR * 0.6f &&
-            by <= padY + padH * 0.6f
-        ) {
-            val off = ((bx - padX) / (padW / 2f)).coerceIn(-1f, 1f)
-            val ang = off * 1.1f
-            vx = sin(ang) * speed
-            vy = -cos(ang) * speed
-            by = padY - ballR
-            sfx.play(S_BOUNCE, 0.8f, 1.2f)
-            fx.burst(bx, padY, C_CYAN, 6, 170f, 0.6f)
-        }
-        // кирпичи
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                val i = r * cols + c
-                if (hp[i] <= 0) continue
-                val x0 = bx0 + c * (bw + gap)
-                val y0 = by0 + r * (bh + gap)
-                val nx = bx.coerceIn(x0, x0 + bw)
-                val ny = by.coerceIn(y0, y0 + bh)
-                val dx = bx - nx
-                val dy = by - ny
-                val d2 = dx * dx + dy * dy
-                if (d2 < ballR * ballR) {
-                    if (d2 > 0.0001f) {
-                        val d = sqrt(d2)
-                        val nxn = dx / d
-                        val nyn = dy / d
-                        val dot = vx * nxn + vy * nyn
-                        if (dot < 0f) {
-                            vx -= 2f * dot * nxn
-                            vy -= 2f * dot * nyn
-                        }
-                        bx += nxn * (ballR - d)
-                        by += nyn * (ballR - d)
-                    } else {
-                        val ovL = bx - x0
-                        val ovR = x0 + bw - bx
-                        val ovT = by - y0
-                        val ovB = y0 + bh - by
-                        val m = min(min(ovL, ovR), min(ovT, ovB))
-                        if (m == ovL || m == ovR) vx = -vx else vy = -vy
-                    }
-                    hitBrick(i, x0, y0, r)
-                    normalizeBall()
-                    return
-                }
-            }
-        }
-    }
-
-    override fun update(dt: Float) {
-        val l = input.held(K_LEFT)
-        val r = input.held(K_RIGHT)
-        val target = if (l && !r) -1500f else if (r && !l) 1500f else 0f
-        padVx += (target - padVx) * min(1f, dt * 15f)
-        padX += padVx * dt
-        val minX = wallL + 6f + padW / 2f
-        val maxX = wallR - 6f - padW / 2f
-        if (padX < minX) { padX = minX; padVx = 0f }
-        if (padX > maxX) { padX = maxX; padVx = 0f }
-
-        if (stuck) {
-            bx = padX
-            by = padY - ballR - 2f
-        } else {
-            pushTrail()
-            val steps = 3
-            for (s in 0 until steps) step(dt / steps)
-            if (left <= 0) {
-                level++
-                info = "Уровень $level"
-                add(500)
-                sfx.play(S_SCORE)
-                buildLevel()
-                resetBall()
-                return
-            }
-            if (by - ballR > 1070f) {
-                lives--
-                shake(0.25f)
-                sfx.play(S_BOOM, 0.6f)
-                fx.burst(bx, 1040f, C_CYAN, 24, 400f)
-                if (lives <= 0) over = true else resetBall()
-            }
-        }
-    }
-
-    override fun draw(c: Canvas) {
-        fillP.shader = bg
-        c.drawRect(0f, 0f, VW, VH, fillP)
-        fillP.shader = null
-        c.rline(wallL - 3f, wallT - 3f, wallR - wallL + 6f, 1000f, 14f, alphaOf(C_CYAN, 0.35f), 6f)
-
-        // кирпичи
-        for (r in 0 until rows) {
-            for (cc in 0 until cols) {
-                val h = hp[r * cols + cc]
-                if (h <= 0) continue
-                val x0 = bx0 + cc * (bw + gap)
-                val y0 = by0 + r * (bh + gap)
-                val col = BRICK_COLORS[r]
-                c.rbox(x0, y0, bw, bh, 8f, col)
-                c.rbox(x0 + 4f, y0 + 4f, bw - 8f, bh * 0.35f, 5f, alphaOf(0xFFFFFFFF.toInt(), 0.3f))
-                if (h > 1) c.rline(x0 + 2f, y0 + 2f, bw - 4f, bh - 4f, 7f, alphaOf(0xFFFFFFFF.toInt(), 0.85f), 4f)
-            }
-        }
-
-        // платформа
-        c.rbox(padX - padW / 2f - 8f, padY - 8f, padW + 16f, padH + 16f, 20f, alphaOf(C_ACCENT, 0.18f))
-        c.rbox(padX - padW / 2f, padY, padW, padH, 13f, C_ACCENT)
-        c.rbox(padX - padW / 2f + 8f, padY + 4f, padW - 16f, 7f, 4f, alphaOf(0xFFFFFFFF.toInt(), 0.45f))
-
-        // мяч и шлейф
-        for (i in 0 until trailN) {
-            val k = 1f - i / 16f
-            c.disc(trail[i * 2], trail[i * 2 + 1], ballR * 0.8f * k, alphaOf(C_CYAN, 0.3f * k))
-        }
-        c.disc(bx, by, ballR * 2.1f, alphaOf(C_CYAN, 0.2f))
-        c.disc(bx, by, ballR, 0xFFFFFFFF.toInt())
-
-        if (stuck) {
-            val a = 0.6f + 0.4f * sin(app.time * 5f)
-            c.label("Нажмите OK, чтобы запустить мяч", 960f, 840f, 42f, alphaOf(C_TEXT, a))
-        }
-        hud(c, info)
-    }
-}
-
-// ================================================================ ИГРА 2: ЗМЕЙКА
-
-class SnakeGame(app: App) : Game(app) {
-    override val id = "snake"
-    override val title = "Змейка"
-    override val tag1 = "Плавная змейка,"
-    override val tag2 = "собирайте кристаллы"
-    override val hint = "Стрелки — направление        Золотой кристалл даёт 50 очков        Назад — пауза"
-    override val accent = C_ACCENT
-
-    private val gCols = 44
-    private val gRows = 21
-    private val cell = 40f
-    private val ox = 80f
-    private val oy = 150f
-    private val maxLen = gCols * gRows
-    private val cx = IntArray(maxLen)
-    private val cy = IntArray(maxLen)
-    private val px = IntArray(maxLen)
-    private val py = IntArray(maxLen)
-    private var len = 3
-    private var dir = 1
-    private val dq = IntArray(2)
-    private var qLen = 0
-    private var timer = 0f
-    private var interval = 0.125f
-    private var foodX = 0
-    private var foodY = 0
-    private var bonusX = -1
-    private var bonusY = -1
-    private var bonusT = 0f
-    private var eaten = 0
-    private val dxs = intArrayOf(0, 1, 0, -1)
-    private val dys = intArrayOf(-1, 0, 1, 0)
-    private val grid = FloatArray((gCols + 1 + gRows + 1) * 4)
-    private val bg = LinearGradient(0f, 0f, 0f, VH, 0xFF0B1424.toInt(), 0xFF05080F.toInt(), Shader.TileMode.CLAMP)
-
-    init {
-        var k = 0
-        for (i in 0..gCols) {
-            val x = ox + i * cell
-            grid[k++] = x; grid[k++] = oy; grid[k++] = x; grid[k++] = oy + gRows * cell
-        }
-        for (j in 0..gRows) {
-            val y = oy + j * cell
-            grid[k++] = ox; grid[k++] = y; grid[k++] = ox + gCols * cell; grid[k++] = y
-        }
-    }
-
-    override fun reset() {
-        score = 0
-        over = false
-        lives = -1
-        len = 3
-        val sx = gCols / 2
-        val sy = gRows / 2
-        for (i in 0 until 3) {
-            cx[i] = sx - i; cy[i] = sy
-            px[i] = cx[i]; py[i] = cy[i]
-        }
-        dir = 1
-        qLen = 0
-        timer = 0f
-        interval = 0.125f
-        eaten = 0
-        bonusX = -1
-        placeFood()
-    }
-
-    private fun isBody(x: Int, y: Int): Boolean {
-        for (i in 0 until len) if (cx[i] == x && cy[i] == y) return true
-        return false
-    }
-
-    private fun placeFood() {
-        for (t in 0 until 120) {
-            val x = Random.nextInt(gCols)
-            val y = Random.nextInt(gRows)
-            if (!isBody(x, y) && !(x == bonusX && y == bonusY)) {
-                foodX = x; foodY = y
-                return
-            }
-        }
-        for (y in 0 until gRows) for (x in 0 until gCols) {
-            if (!isBody(x, y)) { foodX = x; foodY = y; return }
-        }
-    }
-
-    private fun spawnBonus() {
-        for (t in 0 until 120) {
-            val x = Random.nextInt(gCols)
-            val y = Random.nextInt(gRows)
-            if (!isBody(x, y) && !(x == foodX && y == foodY)) {
-                bonusX = x; bonusY = y; bonusT = 7f
-                return
-            }
-        }
-    }
-
-    override fun onPress(k: Int) {
-        val d = when (k) {
-            K_UP -> 0
-            K_RIGHT -> 1
-            K_DOWN -> 2
-            K_LEFT -> 3
-            else -> -1
-        }
-        if (d < 0) return
-        val last = if (qLen > 0) dq[qLen - 1] else dir
-        if (d != last && d != (last + 2) % 4 && qLen < 2) {
-            dq[qLen++] = d
-        }
-    }
-
-    private fun die() {
-        over = true
-        shake(0.35f)
-        fx.burst(ox + cx[0] * cell + cell / 2f, oy + cy[0] * cell + cell / 2f, C_ACCENT, 40, 520f)
-    }
-
-    private fun stepOnce() {
-        if (qLen > 0) {
-            dir = dq[0]
-            dq[0] = dq[1]
-            qLen--
-        }
-        var nx = cx[0] + dxs[dir]
-        var ny = cy[0] + dys[dir]
-        if (nx < 0) nx = gCols - 1 else if (nx >= gCols) nx = 0
-        if (ny < 0) ny = gRows - 1 else if (ny >= gRows) ny = 0
-
-        val eat = nx == foodX && ny == foodY
-        val bonusHit = bonusX >= 0 && nx == bonusX && ny == bonusY
-        val checkLen = if (eat || bonusHit) len else len - 1
-        for (i in 0 until checkLen) {
-            if (cx[i] == nx && cy[i] == ny) {
-                die()
-                return
-            }
-        }
-        System.arraycopy(cx, 0, px, 0, len)
-        System.arraycopy(cy, 0, py, 0, len)
-        val tailX = cx[len - 1]
-        val tailY = cy[len - 1]
-        System.arraycopy(cx, 0, cx, 1, len - 1)
-        System.arraycopy(cy, 0, cy, 1, len - 1)
-        cx[0] = nx
-        cy[0] = ny
-        if ((eat || bonusHit) && len < maxLen) {
-            px[len] = tailX; py[len] = tailY
-            cx[len] = tailX; cy[len] = tailY
-            len++
-        }
-        if (eat) {
-            add(10)
-            eaten++
-            interval = max(0.055f, 0.125f - eaten * 0.0016f)
-            sfx.play(S_SCORE, 0.7f)
-            fx.burst(ox + nx * cell + cell / 2f, oy + ny * cell + cell / 2f, C_RED, 16, 320f)
-            placeFood()
-            if (eaten % 5 == 0 && bonusX < 0) spawnBonus()
-        }
-        if (bonusHit) {
-            add(50)
-            bonusX = -1
-            sfx.play(S_POWER, 0.8f)
-            fx.burst(ox + nx * cell + cell / 2f, oy + ny * cell + cell / 2f, C_AMBER, 28, 420f)
-        }
-    }
-
-    override fun update(dt: Float) {
-        if (over) return
-        if (bonusX >= 0) {
-            bonusT -= dt
-            if (bonusT <= 0f) bonusX = -1
-        }
-        timer += dt
-        while (timer >= interval && !over) {
-            timer -= interval
-            stepOnce()
-        }
-    }
-
-    override fun draw(c: Canvas) {
-        fillP.shader = bg
-        c.drawRect(0f, 0f, VW, VH, fillP)
-        fillP.shader = null
-
-        c.rbox(ox - 12f, oy - 12f, gCols * cell + 24f, gRows * cell + 24f, 26f, 0xFF0A1220.toInt())
-        lineP.shader = null
-        lineP.strokeCap = Paint.Cap.BUTT
-        lineP.color = 0x0DFFFFFF
-        lineP.strokeWidth = 1f
-        c.drawLines(grid, lineP)
-        c.rline(ox - 12f, oy - 12f, gCols * cell + 24f, gRows * cell + 24f, 26f, alphaOf(C_ACCENT, 0.4f), 4f)
-
-        // кристалл
-        val pulse = 1f + 0.12f * sin(app.time * 7f)
-        val fxp = ox + foodX * cell + cell / 2f
-        val fyp = oy + foodY * cell + cell / 2f
-        c.disc(fxp, fyp, cell * 0.85f * pulse, alphaOf(C_RED, 0.22f))
-        c.disc(fxp, fyp, cell * 0.36f * pulse, C_RED)
-        c.disc(fxp - cell * 0.1f, fyp - cell * 0.1f, cell * 0.1f, alphaOf(0xFFFFFFFF.toInt(), 0.7f))
-
-        // золотой бонус
-        if (bonusX >= 0) {
-            val bxp = ox + bonusX * cell + cell / 2f
-            val byp = oy + bonusY * cell + cell / 2f
-            val bp = 1f + 0.18f * sin(app.time * 10f)
-            c.disc(bxp, byp, cell * 1.0f * bp, alphaOf(C_AMBER, 0.25f))
-            c.disc(bxp, byp, cell * 0.42f * bp, C_AMBER)
-            c.disc(bxp - cell * 0.1f, byp - cell * 0.1f, cell * 0.12f, alphaOf(0xFFFFFFFF.toInt(), 0.8f))
-            c.ring(bxp, byp, cell * 0.7f, alphaOf(C_AMBER, min(1f, bonusT / 2f)), 3f)
-        }
-
-        // змейка
-        val t = (timer / interval).coerceIn(0f, 1f)
-        pathA.rewind()
-        var prevX = 0f
-        var prevY = 0f
-        var headX = 0f
-        var headY = 0f
-        for (i in 0 until len) {
-            var ix = cx[i].toFloat()
-            var iy = cy[i].toFloat()
-            val ddx = ix - px[i]
-            val ddy = iy - py[i]
-            if (abs(ddx) <= 1f && abs(ddy) <= 1f) {
-                ix = px[i] + ddx * t
-                iy = py[i] + ddy * t
-            }
-            val sx = ox + ix * cell + cell / 2f
-            val sy = oy + iy * cell + cell / 2f
-            val wrapped = i > 0 && (abs(sx - prevX) > cell * 1.5f || abs(sy - prevY) > cell * 1.5f)
-            if (i == 0) {
-                pathA.moveTo(sx, sy)
-                headX = sx
-                headY = sy
-            } else if (wrapped) {
-                pathA.moveTo(sx, sy)
-            } else {
-                pathA.lineTo(sx, sy)
-            }
-            prevX = sx
-            prevY = sy
-        }
-        c.pline(pathA, 0xFF008F46.toInt(), cell * 0.86f)
-        c.pline(pathA, 0xFF00D26A.toInt(), cell * 0.62f)
-        c.pline(pathA, alphaOf(0xFFFFFFFF.toInt(), 0.14f), cell * 0.2f)
-
-        // голова
-        c.disc(headX, headY, cell * 0.52f, C_ACCENT)
-        val dX = dxs[dir].toFloat()
-        val dY = dys[dir].toFloat()
-        val perpX = -dY
-        val perpY = dX
-        for (s in -1..1 step 2) {
-            val ex = headX + dX * cell * 0.14f + perpX * cell * 0.2f * s
-            val ey = headY + dY * cell * 0.14f + perpY * cell * 0.2f * s
-            c.disc(ex, ey, 7f, 0xFFFFFFFF.toInt())
-            c.disc(ex + dX * 2.5f, ey + dY * 2.5f, 3.6f, 0xFF05080D.toInt())
-        }
-        hud(c, "Длина $len")
-    }
-}
-
-// ================================================================ ИГРА 3: ТЕТРИС
-
-private val PATS = arrayOf(
-    "0000111100000000", // I
-    "1111",             // O
-    "010111000",        // T
-    "011110000",        // S
-    "110011000",        // Z
-    "100111000",        // J
-    "001111000"         // L
-)
-private val SIZES = intArrayOf(4, 2, 3, 3, 3, 3, 3)
-
-class TetrisGame(app: App) : Game(app) {
-    override val id = "tetris"
-    override val title = "Тетрис"
-    override val tag1 = "Классика: тень,"
-    override val tag2 = "следующие фигуры"
-    override val hint = ""
-    override val accent = C_PURPLE
-
-    private val bw = 10
-    private val bhh = 20
-    private val cs = 46f
-    private val boardX = 730f
-    private val boardY = 80f
-
-    private val board = IntArray(bw * bhh)
-    private val rowFlag = BooleanArray(bhh)
-    private val bag = IntArray(7)
-    private var bagI = 7
-    private val queue = IntArray(3)
-    private var type = 0
-    private var rot = 0
-    private var px = 0
-    private var py = 0
-    private var fallT = 0f
-    private var lockT = 0f
-    private var lockResets = 0
-    private var dasDir = 0
-    private var dasT = 0f
-    private var arrT = 0f
-    private var lines = 0
-    private var level = 1
-    private var clearing = false
-    private var clearT = 0f
-    private var clearN = 0
-    private val kicks = intArrayOf(0, -1, 1, -2, 2)
-    private val pts = intArrayOf(0, 100, 300, 500, 800)
-    private val help = arrayOf("Вверх — поворот", "OK — сбросить вниз", "Вниз — ускорить", "Назад — пауза")
-    private val grid = FloatArray((bw + 1 + bhh + 1) * 4)
-    private val bg = LinearGradient(0f, 0f, 0f, VH, 0xFF120B24.toInt(), 0xFF05070D.toInt(), Shader.TileMode.CLAMP)
-
-    private val rots: Array<Array<IntArray>> = Array(7) { p ->
-        val n = SIZES[p]
-        var g = Array(n) { r -> IntArray(n) { c -> if (PATS[p][r * n + c] == '1') 1 else 0 } }
-        Array(4) {
-            val cells = IntArray(8)
-            var k = 0
-            for (r in 0 until n) {
-                for (c in 0 until n) {
-                    if (g[r][c] == 1 && k < 8) {
-                        cells[k++] = c
-                        cells[k++] = r
-                    }
-                }
-            }
-            val old = g
-            g = Array(n) { r -> IntArray(n) { c -> old[n - 1 - c][r] } }
-            cells
-        }
-    }
-
-    init {
-        var k = 0
-        for (i in 0..bw) {
-            val x = boardX + i * cs
-            grid[k++] = x; grid[k++] = boardY; grid[k++] = x; grid[k++] = boardY + bhh * cs
-        }
-        for (j in 0..bhh) {
-            val y = boardY + j * cs
-            grid[k++] = boardX; grid[k++] = y; grid[k++] = boardX + bw * cs; grid[k++] = y
-        }
-    }
-
-    private fun nextFromBag(): Int {
-        if (bagI >= 7) {
-            for (i in 0 until 7) bag[i] = i
-            for (i in 6 downTo 1) {
-                val j = Random.nextInt(i + 1)
-                val t = bag[i]; bag[i] = bag[j]; bag[j] = t
-            }
-            bagI = 0
-        }
-        return bag[bagI++]
-    }
-
-    override fun reset() {
-        score = 0
-        over = false
-        lives = -1
-        for (i in board.indices) board[i] = 0
-        lines = 0
-        level = 1
-        clearing = false
-        bagI = 7
-        for (i in 0 until 3) queue[i] = nextFromBag()
-        dasDir = 0
-        dasT = 0f
-        arrT = 0f
-        spawnPiece()
-    }
-
-    private fun fits(t: Int, r: Int, x: Int, y: Int): Boolean {
-        val cells = rots[t][r]
-        for (i in 0 until 4) {
-            val xx = x + cells[i * 2]
-            val yy = y + cells[i * 2 + 1]
-            if (xx < 0 || xx >= bw || yy >= bhh) return false
-            if (yy >= 0 && board[yy * bw + xx] != 0) return false
-        }
-        return true
-    }
-
-    private fun spawnPiece() {
-        type = queue[0]
-        queue[0] = queue[1]
-        queue[1] = queue[2]
-        queue[2] = nextFromBag()
-        rot = 0
-        px = (bw - SIZES[type]) / 2
-        py = if (type == 0) -1 else 0
-        fallT = 0f
-        lockT = 0f
-        lockResets = 0
-        if (!fits(type, rot, px, py)) over = true
-    }
-
-    private fun touched() {
-        if (!fits(type, rot, px, py + 1) && lockResets < 15) {
-            lockT = 0f
-            lockResets++
-        }
-    }
-
-    private fun tryMove(d: Int) {
-        if (fits(type, rot, px + d, py)) {
-            px += d
-            touched()
-        }
-    }
-
-    override fun onPress(k: Int) {
-        if (clearing || over) return
-        if (k == K_UP) {
-            val nr = (rot + 1) and 3
-            for (kk in kicks) {
-                if (fits(type, nr, px + kk, py)) {
-                    rot = nr
-                    px += kk
-                    touched()
-                    sfx.play(S_NAV, 0.7f, 1.3f)
-                    return
-                }
-            }
-            if (fits(type, nr, px, py - 1)) {
-                rot = nr
-                py--
-                touched()
-                sfx.play(S_NAV, 0.7f, 1.3f)
-            }
-        } else if (k == K_OK) {
-            while (fits(type, rot, px, py + 1)) {
-                py++
-                add(2)
-            }
-            shake(0.07f)
-            lockPiece()
-        }
-    }
-
-    private fun interval(): Float = max(0.05f, 0.8f * 0.86f.pow(level - 1))
-
-    private fun lockPiece() {
-        val cells = rots[type][rot]
-        for (i in 0 until 4) {
-            val x = px + cells[i * 2]
-            val y = py + cells[i * 2 + 1]
-            if (y in 0 until bhh && x in 0 until bw) board[y * bw + x] = type + 1
-        }
-        sfx.play(S_DROP, 0.7f)
-        var n = 0
-        for (r in 0 until bhh) {
-            var full = true
-            for (c in 0 until bw) {
-                if (board[r * bw + c] == 0) { full = false; break }
-            }
-            rowFlag[r] = full
-            if (full) n++
-        }
-        if (n > 0) {
-            clearing = true
-            clearT = 0.28f
-            clearN = n
-            sfx.play(S_LINE, 0.8f)
-            shake(0.12f)
-            for (r in 0 until bhh) {
-                if (rowFlag[r]) {
-                    for (c in 0 until bw step 2) {
-                        fx.burst(boardX + c * cs + cs, boardY + r * cs + cs / 2f, TET_COLORS[board[r * bw + c]], 4, 360f)
-                    }
-                }
-            }
-        } else {
-            spawnPiece()
-        }
-    }
-
-    private fun finishClear() {
-        var dst = bhh - 1
-        for (src in bhh - 1 downTo 0) {
-            if (rowFlag[src]) continue
-            if (dst != src) {
-                for (c in 0 until bw) board[dst * bw + c] = board[src * bw + c]
-            }
-            dst--
-        }
-        while (dst >= 0) {
-            for (c in 0 until bw) board[dst * bw + c] = 0
-            dst--
-        }
-        lines += clearN
-        level = lines / 10 + 1
-        add(pts[min(clearN, 4)] * level)
-        clearing = false
-        for (r in 0 until bhh) rowFlag[r] = false
-        spawnPiece()
-    }
-
-    override fun update(dt: Float) {
-        if (over) return
-        if (clearing) {
-            clearT -= dt
-            if (clearT <= 0f) finishClear()
-            return
-        }
-        val l = input.held(K_LEFT)
-        val r = input.held(K_RIGHT)
-        val d = if (l && !r) -1 else if (r && !l) 1 else 0
-        if (d == 0) {
-            dasDir = 0
-            dasT = 0f
-        } else if (d != dasDir) {
-            dasDir = d
-            dasT = 0f
-            arrT = 0f
-            tryMove(d)
-        } else {
-            dasT += dt
-            if (dasT >= 0.17f) {
-                arrT += dt
-                while (arrT >= 0.05f) {
-                    arrT -= 0.05f
-                    tryMove(d)
-                }
-            }
-        }
-        val soft = input.held(K_DOWN)
-        var gi = interval()
-        if (soft && gi > 0.04f) gi = 0.04f
-        fallT += dt
-        while (fallT >= gi) {
-            fallT -= gi
-            if (fits(type, rot, px, py + 1)) {
-                py++
-                if (soft) add(1)
-            } else {
-                fallT = 0f
-                break
-            }
-        }
-        if (!fits(type, rot, px, py + 1)) {
-            lockT += dt
-            if (lockT >= 0.45f) lockPiece()
-        } else {
-            lockT = 0f
-        }
-    }
-
-    private fun bigPill(c: Canvas, x: Float, y: Float, lab: String, value: String) {
-        c.rbox(x, y, 420f, 130f, 28f, C_PILL)
-        c.rline(x, y, 420f, 130f, 28f, 0x22FFFFFF.toInt(), 2f)
-        c.label(lab, x + 28f, y + 42f, 26f, C_MUTED, Paint.Align.LEFT)
-        c.label(value, x + 28f, y + 108f, 64f, C_TEXT, Paint.Align.LEFT)
-    }
-
-    private fun drawPreview(c: Canvas, t: Int, cxp: Float, cyp: Float) {
-        val cells = rots[t][0]
-        var minX = 99; var maxX = -99; var minY = 99; var maxY = -99
-        for (i in 0 until 4) {
-            minX = min(minX, cells[i * 2]); maxX = max(maxX, cells[i * 2])
-            minY = min(minY, cells[i * 2 + 1]); maxY = max(maxY, cells[i * 2 + 1])
-        }
-        val s = 34f
-        val w = (maxX - minX + 1) * s
-        val h = (maxY - minY + 1) * s
-        for (i in 0 until 4) {
-            c.tetCell(cxp - w / 2f + (cells[i * 2] - minX) * s, cyp - h / 2f + (cells[i * 2 + 1] - minY) * s, s, TET_COLORS[t + 1])
-        }
-    }
-
-    override fun draw(c: Canvas) {
-        fillP.shader = bg
-        c.drawRect(0f, 0f, VW, VH, fillP)
-        fillP.shader = null
-
-        // левая панель
-        bigPill(c, 140f, 100f, "СЧЁТ", scoreText())
-        bigPill(c, 140f, 250f, "РЕКОРД", bestText())
-        bigPill(c, 140f, 400f, "УРОВЕНЬ", level.toString())
-        bigPill(c, 140f, 550f, "ЛИНИИ", lines.toString())
-
-        // правая панель
-        c.rbox(1360f, 100f, 420f, 520f, 28f, C_PILL)
-        c.rline(1360f, 100f, 420f, 520f, 28f, 0x22FFFFFF.toInt(), 2f)
-        c.label("ДАЛЕЕ", 1390f, 142f, 26f, C_MUTED, Paint.Align.LEFT)
-        for (i in 0 until 3) drawPreview(c, queue[i], 1570f, 245f + i * 150f)
-        c.rbox(1360f, 650f, 420f, 330f, 28f, C_PILL)
-        c.rline(1360f, 650f, 420f, 330f, 28f, 0x22FFFFFF.toInt(), 2f)
-        c.label("УПРАВЛЕНИЕ", 1390f, 700f, 26f, C_MUTED, Paint.Align.LEFT)
-        for (i in help.indices) c.label(help[i], 1390f, 770f + i * 58f, 34f, C_TEXT, Paint.Align.LEFT)
-
-        // стакан
-        c.rbox(boardX - 16f, boardY - 16f, bw * cs + 32f, bhh * cs + 32f, 22f, 0xFF0A1020.toInt())
-        lineP.shader = null
-        lineP.strokeCap = Paint.Cap.BUTT
-        lineP.color = 0x10FFFFFF
-        lineP.strokeWidth = 1f
-        c.drawLines(grid, lineP)
-        c.rline(boardX - 16f, boardY - 16f, bw * cs + 32f, bhh * cs + 32f, 22f, alphaOf(C_PURPLE, 0.55f), 4f)
-
-        for (r in 0 until bhh) {
-            for (cc in 0 until bw) {
-                val v = board[r * bw + cc]
-                if (v != 0) c.tetCell(boardX + cc * cs, boardY + r * cs, cs, TET_COLORS[v])
-            }
-        }
-
-        if (clearing) {
-            val a = (clearT / 0.28f).coerceIn(0f, 1f)
-            for (r in 0 until bhh) {
-                if (rowFlag[r]) c.rbox(boardX, boardY + r * cs, bw * cs, cs, 6f, alphaOf(0xFFFFFFFF.toInt(), 0.35f + 0.6f * a))
-            }
-        } else if (!over) {
-            val cells = rots[type][rot]
-            var gy = py
-            while (fits(type, rot, px, gy + 1)) gy++
-            val col = TET_COLORS[type + 1]
-            for (i in 0 until 4) {
-                val gx = px + cells[i * 2]
-                val gyy = gy + cells[i * 2 + 1]
-                if (gyy >= 0) c.rline(boardX + gx * cs + 3f, boardY + gyy * cs + 3f, cs - 6f, cs - 6f, 8f, alphaOf(col, 0.55f), 3f)
-            }
-            for (i in 0 until 4) {
-                val x = px + cells[i * 2]
-                val y = py + cells[i * 2 + 1]
-                if (y >= 0) c.tetCell(boardX + x * cs, boardY + y * cs, cs, col)
-            }
-        }
-    }
-}
-
-// ================================================================ ИГРА 4: КОСМОС
-
-class ShooterGame(app: App) : Game(app) {
-    override val id = "shooter"
-    override val title = "Космос"
-    override val tag1 = "Волны пришельцев,"
-    override val tag2 = "улучшения оружия"
-    override val hint = "Стрелки — полёт корабля        Огонь ведётся автоматически        Назад — пауза"
-    override val accent = C_PINK
-
+    // ---- строй пришельцев
     private val ecols = 10
     private val maxRows = 6
     private val spX = 130f
-    private val spY = 78f
+    private val spY = 74f
     private val baseX = 375f
-    private val baseY = 190f
+    private val baseY = 200f
     private val eHp = IntArray(ecols * maxRows)
     private val eFlash = FloatArray(ecols * maxRows)
     private var rowsN = 4
-    private var wave = 1
     private var alive = 0
     private var total = 1
     private var offX = 0f
     private var offY = -260f
     private var dirF = 1f
     private var shootT = 1f
+    private var diveT = 6f
+    private var clearDelay = 0f
 
+    // ---- пикирующие враги
+    private val dvx = FloatArray(MAX_DV)
+    private val dvy = FloatArray(MAX_DV)
+    private val dvt = FloatArray(MAX_DV)
+    private val dvHp = IntArray(MAX_DV)
+    private val dvRow = IntArray(MAX_DV)
+    private var dN = 0
+
+    // ---- босс
+    private var bossOn = false
+    private var bossIn = false
+    private var bossX = 960f
+    private var bossY = -200f
+    private var bossHp = 1
+    private var bossMax = 1
+    private var bossT = 0f
+    private var bossShootT = 2f
+    private var spiralT = 0f
+    private var bossFlash = 0f
+
+    // ---- игрок
     private var sx = 960f
     private var sy = 900f
     private var svx = 0f
     private var svy = 0f
-    private var weapon = 1
+    private var weapon = W_BLASTER
+    private var wLevel = 1
     private var fireT = 0f
     private var invuln = 0f
     private var shield = 0f
-    private var info = "Волна 1    Оружие 1"
+    private var rapidT = 0f
+    private var x2T = 0f
+    private var droneT = 0f
+    private var droneFireT = 0f
+    private var bombs = 1
+    private var bombT = 0f
+    private var combo = 0
+    private var comboT = 0f
+    private val drX = FloatArray(2)
+    private val drY = FloatArray(2)
+    private var weaponStr = ""
+    private var waveStr = ""
+    private var timX = 60f
 
-    private val pbx = FloatArray(48)
-    private val pby = FloatArray(48)
-    private val pbvx = FloatArray(48)
+    // ---- надписи по центру
+    private var bannerT = 0f
+    private var bannerTitle = ""
+    private var bannerSub = ""
+    private var bannerCol = C_TEXT
+
+    // ---- пули игрока
+    private val pbx = FloatArray(MAX_PB)
+    private val pby = FloatArray(MAX_PB)
+    private val pbvx = FloatArray(MAX_PB)
+    private val pbvy = FloatArray(MAX_PB)
+    private val pbd = IntArray(MAX_PB)
+    private val pbk = IntArray(MAX_PB)   // 0 обычная, 1 лазер (пробивает), 2 ракета
+    private val pbl = IntArray(MAX_PB)   // последняя пробитая цель (для лазера)
+    private val pbc = IntArray(MAX_PB)
     private var pbN = 0
-    private val ebx = FloatArray(48)
-    private val eby = FloatArray(48)
+
+    // ---- пули врагов
+    private val ebx = FloatArray(MAX_EB)
+    private val eby = FloatArray(MAX_EB)
+    private val ebvx = FloatArray(MAX_EB)
+    private val ebvy = FloatArray(MAX_EB)
+    private val ebc = IntArray(MAX_EB)
     private var ebN = 0
-    private val pux = FloatArray(8)
-    private val puy = FloatArray(8)
-    private val put = IntArray(8)
+
+    // ---- бонусы
+    private val pux = FloatArray(MAX_PU)
+    private val puy = FloatArray(MAX_PU)
+    private val put = IntArray(MAX_PU)
     private var puN = 0
 
+    // ---- всплывающие надписи
+    private val ptx = FloatArray(MAX_PT)
+    private val pty = FloatArray(MAX_PT)
+    private val ptl = FloatArray(MAX_PT)
+    private val ptc = IntArray(MAX_PT)
+    private val ptxt = Array(MAX_PT) { "" }
+    private var ptN = 0
+
+    // ---- волны взрывов
+    private val rgx = FloatArray(MAX_RG)
+    private val rgy = FloatArray(MAX_RG)
+    private val rgt = FloatArray(MAX_RG)
+    private val rgr = FloatArray(MAX_RG)
+    private val rgs = FloatArray(MAX_RG)
+    private val rgc = IntArray(MAX_RG)
+    private var rgN = 0
+
     private val stars = Starfield(3, 40, 40f, 220f)
-    private val bg = LinearGradient(0f, 0f, 0f, VH, 0xFF0A0A22.toInt(), 0xFF04050C.toInt(), Shader.TileMode.CLAMP)
+    private val themes = arrayOf(
+        LinearGradient(0f, 0f, 0f, VH, 0xFF0A0A22.toInt(), 0xFF04050C.toInt(), Shader.TileMode.CLAMP),
+        LinearGradient(0f, 0f, 0f, VH, 0xFF1D0A28.toInt(), 0xFF0C040F.toInt(), Shader.TileMode.CLAMP),
+        LinearGradient(0f, 0f, 0f, VH, 0xFF08242A.toInt(), 0xFF030E10.toInt(), Shader.TileMode.CLAMP),
+        LinearGradient(0f, 0f, 0f, VH, 0xFF2A1A08.toInt(), 0xFF100803.toInt(), Shader.TileMode.CLAMP),
+        LinearGradient(0f, 0f, 0f, VH, 0xFF0A1C34.toInt(), 0xFF030610.toInt(), Shader.TileMode.CLAMP),
+        LinearGradient(0f, 0f, 0f, VH, 0xFF2A0A14.toInt(), 0xFF10040A.toInt(), Shader.TileMode.CLAMP)
+    )
 
-    private fun refreshInfo() { info = "Волна $wave    Оружие $weapon" }
+    // ================================================================ служебное
 
-    override fun reset() {
+    private fun enemyX(idx: Int): Float = baseX + (idx % ecols) * spX + offX
+    private fun enemyY(idx: Int): Float = baseY + (idx / ecols) * spY + offY
+
+    private fun mult(): Int = 1 + min(combo / 4, 4)
+
+    private fun gain(p: Int): Int {
+        val v = p * mult() * (if (x2T > 0f) 2 else 1)
+        score += v
+        return v
+    }
+
+    private fun refreshWeapon() { weaponStr = W_NAMES[weapon] + "  ур. " + wLevel }
+
+    private fun banner(t: String, s: String, col: Int = C_TEXT) {
+        bannerTitle = t
+        bannerSub = s
+        bannerCol = col
+        bannerT = 2.4f
+    }
+
+    private fun popup(x: Float, y: Float, text: String, color: Int) {
+        if (ptN >= MAX_PT) return
+        ptx[ptN] = x; pty[ptN] = y; ptl[ptN] = 1f; ptc[ptN] = color; ptxt[ptN] = text
+        ptN++
+    }
+
+    private fun addRing(x: Float, y: Float, maxR: Float, color: Int, speed: Float = 2.2f) {
+        if (rgN >= MAX_RG) return
+        rgx[rgN] = x; rgy[rgN] = y; rgt[rgN] = 0f; rgr[rgN] = maxR; rgs[rgN] = speed; rgc[rgN] = color
+        rgN++
+    }
+
+    // ================================================================ старт
+
+    fun reset() {
         score = 0
         over = false
         lives = 3
         wave = 1
-        weapon = 1
+        weapon = W_BLASTER
+        wLevel = 1
+        bombs = 1
+        combo = 0
+        comboT = 0f
         sx = 960f; sy = 900f; svx = 0f; svy = 0f
         fireT = 0f; invuln = 0f; shield = 0f
-        pbN = 0; ebN = 0; puN = 0
+        rapidT = 0f; x2T = 0f; droneT = 0f; droneFireT = 0f; bombT = 0f
+        pbN = 0; ebN = 0; puN = 0; ptN = 0; rgN = 0; dN = 0
+        clearDelay = 0f
+        bannerT = 0f
+        drX[0] = sx; drX[1] = sx; drY[0] = sy; drY[1] = sy
+        refreshWeapon()
         spawnWave()
-        refreshInfo()
+    }
+
+    private fun inShape(shape: Int, r: Int, c: Int): Boolean = when (shape) {
+        1 -> c >= r && c <= ecols - 1 - r
+        2 -> (r + c) % 2 == 0
+        3 -> r == 0 || r == rowsN - 1 || c == 0 || c == ecols - 1
+        4 -> c >= 4 - r && c <= 5 + r
+        else -> true
     }
 
     private fun spawnWave() {
-        rowsN = min(maxRows, 3 + (wave + 1) / 2)
+        for (i in eHp.indices) { eHp[i] = 0; eFlash[i] = 0f }
         alive = 0
-        for (i in eHp.indices) eHp[i] = 0
-        for (r in 0 until rowsN) {
-            for (c in 0 until ecols) {
-                eHp[r * ecols + c] = 1 + (if (r == 0) 1 else 0) + wave / 4
-                eFlash[r * ecols + c] = 0f
-                alive++
-            }
-        }
-        total = alive
+        total = 1
+        ebN = 0
+        dN = 0
+        bossOn = false
         offX = 0f
         offY = -260f
         dirF = 1f
-        shootT = 1.2f
-        ebN = 0
-    }
-
-    private fun fire() {
-        sfx.play(S_SHOOT, 0.35f, 0.9f + Random.nextFloat() * 0.2f)
-        when (weapon) {
-            1 -> addBullet(sx, sy - 46f, 0f)
-            2 -> { addBullet(sx - 16f, sy - 40f, 0f); addBullet(sx + 16f, sy - 40f, 0f) }
-            else -> { addBullet(sx, sy - 48f, 0f); addBullet(sx - 24f, sy - 38f, -170f); addBullet(sx + 24f, sy - 38f, 170f) }
+        shootT = 1.4f
+        diveT = 6f
+        waveStr = "Уровень $wave"
+        if (wave % 5 == 0) {
+            bossMax = 80 + wave * 14
+            bossHp = bossMax
+            bossOn = true
+            bossIn = false
+            bossX = 960f
+            bossY = -200f
+            bossT = 0f
+            bossShootT = 2.5f
+            spiralT = 0f
+            banner("ВНИМАНИЕ!", "Приближается босс", C_RED)
+            sfx.play(S_ALERT, 0.8f)
+        } else {
+            rowsN = min(maxRows, 3 + (wave + 1) / 2)
+            val shape = ((wave - 1) + (wave - 1) / 5) % SHAPE_NAMES.size
+            for (r in 0 until rowsN) {
+                for (c in 0 until ecols) {
+                    if (!inShape(shape, r, c)) continue
+                    eHp[r * ecols + c] = 1 + (if (r == 0) 1 else 0) + wave / 4
+                    alive++
+                }
+            }
+            total = max(1, alive)
+            banner("УРОВЕНЬ $wave", SHAPE_NAMES[shape], C_TEXT)
         }
     }
 
-    private fun addBullet(x: Float, y: Float, vxx: Float) {
-        if (pbN >= 48) return
-        pbx[pbN] = x; pby[pbN] = y; pbvx[pbN] = vxx
+    // ================================================================ стрельба игрока
+
+    private fun addBullet(x: Float, y: Float, vxx: Float, vyy: Float, dmg: Int, kind: Int, col: Int) {
+        if (pbN >= MAX_PB) return
+        pbx[pbN] = x; pby[pbN] = y; pbvx[pbN] = vxx; pbvy[pbN] = vyy
+        pbd[pbN] = dmg; pbk[pbN] = kind; pbl[pbN] = -1; pbc[pbN] = col
         pbN++
     }
 
-    private fun spawnPower(x: Float, y: Float) {
-        if (puN >= 8) return
-        var t = Random.nextInt(3)
-        if (t == 0 && weapon >= 3) t = 1
-        if (t == 2 && lives >= 5) t = 1
-        pux[puN] = x; puy[puN] = y; put[puN] = t
-        puN++
+    private fun removeBullet(i: Int) {
+        pbN--
+        pbx[i] = pbx[pbN]; pby[i] = pby[pbN]; pbvx[i] = pbvx[pbN]; pbvy[i] = pbvy[pbN]
+        pbd[i] = pbd[pbN]; pbk[i] = pbk[pbN]; pbl[i] = pbl[pbN]; pbc[i] = pbc[pbN]
     }
 
-    private fun killEnemy(i: Int) {
-        val c = i % ecols
-        val r = i / ecols
-        val ex = baseX + c * spX + offX
-        val ey = baseY + r * spY + offY
-        alive--
-        add(20 + 10 * (rowsN - r))
-        fx.burst(ex, ey, ENEMY_COLORS[r], 22, 400f)
+    private fun fire() {
+        val lv = wLevel
+        when (weapon) {
+            W_BLASTER -> {
+                sfx.play(S_SHOOT, 0.35f, 0.9f + Random.nextFloat() * 0.2f)
+                when (lv) {
+                    1 -> addBullet(sx, sy - 46f, 0f, -1250f, 1, 0, C_CYAN)
+                    2 -> {
+                        addBullet(sx - 16f, sy - 40f, 0f, -1250f, 1, 0, C_CYAN)
+                        addBullet(sx + 16f, sy - 40f, 0f, -1250f, 1, 0, C_CYAN)
+                    }
+                    else -> {
+                        addBullet(sx, sy - 48f, 0f, -1250f, 1, 0, C_CYAN)
+                        addBullet(sx - 24f, sy - 38f, -170f, -1230f, 1, 0, C_CYAN)
+                        addBullet(sx + 24f, sy - 38f, 170f, -1230f, 1, 0, C_CYAN)
+                    }
+                }
+            }
+            W_SPREAD -> {
+                sfx.play(S_SHOOT, 0.4f, 0.7f)
+                val n = 1 + lv * 2
+                val half = (n - 1) / 2f
+                for (k in 0 until n) {
+                    val a = (k - half) * 0.16f
+                    addBullet(sx, sy - 40f, sin(a) * 1150f, -cos(a) * 1150f, 1, 0, C_AMBER)
+                }
+            }
+            W_LASER -> {
+                sfx.play(S_LASER, 0.35f)
+                val dmg = if (lv >= 3) 3 else 2
+                when (lv) {
+                    1 -> addBullet(sx, sy - 50f, 0f, -2200f, dmg, 1, C_PURPLE)
+                    2 -> {
+                        addBullet(sx - 14f, sy - 46f, 0f, -2200f, dmg, 1, C_PURPLE)
+                        addBullet(sx + 14f, sy - 46f, 0f, -2200f, dmg, 1, C_PURPLE)
+                    }
+                    else -> {
+                        addBullet(sx - 26f, sy - 40f, 0f, -2200f, dmg, 1, C_PURPLE)
+                        addBullet(sx, sy - 52f, 0f, -2200f, dmg, 1, C_PURPLE)
+                        addBullet(sx + 26f, sy - 40f, 0f, -2200f, dmg, 1, C_PURPLE)
+                    }
+                }
+            }
+            else -> {
+                sfx.play(S_MISSILE, 0.5f)
+                for (k in 0 until lv) {
+                    val off = (k - (lv - 1) / 2f) * 34f
+                    addBullet(sx + off, sy - 30f, off * 6f, -520f, 3, 2, C_RED)
+                }
+            }
+        }
+    }
+
+    private fun useBomb() {
+        if (bombs <= 0 || bombT > 0f || over) return
+        bombs--
+        bombT = 0.8f
+        sfx.play(S_BOMB, 0.9f)
+        shake(0.45f)
+        for (i in 0 until ebN) fx.burst(ebx[i], eby[i], ebc[i], 3, 160f, 0.6f)
+        ebN = 0
+        for (idx in eHp.indices) if (eHp[idx] > 0) hurtGrid(idx, 12)
+        for (j in 0 until dN) if (dvHp[j] > 0) hurtDiver(j, 12)
+        if (bossOn) hurtBoss(30)
+        addRing(sx, sy, 2200f, C_CYAN)
+        invuln = max(invuln, 1f)
+    }
+
+    fun onPress(k: Int) {
+        if (k == K_OK) useBomb()
+    }
+
+    // ================================================================ урон и убийства
+
+    private fun registerKill(x: Float, y: Float, base: Int, col: Int, dropChance: Float) {
+        combo++
+        comboT = 2.4f
+        val v = gain(base)
+        popup(x, y - 20f, "+$v", col)
+        if (combo % 4 == 0 && combo <= 16) popup(sx, sy - 100f, COMBO_STR[mult()], C_AMBER)
+        fx.burst(x, y, col, 22, 400f)
         sfx.play(S_BOOM, 0.45f, 1.1f)
         shake(0.05f)
-        if (Random.nextFloat() < 0.10f) spawnPower(ex, ey)
+        if (dropChance > 0f && Random.nextFloat() < dropChance) spawnPower(x, y)
+    }
+
+    private fun killEnemy(idx: Int) {
+        val r = idx / ecols
+        alive--
+        registerKill(enemyX(idx), enemyY(idx), 20 + 10 * (rowsN - r), ENEMY_COLORS[r], 0.11f)
+    }
+
+    private fun hurtGrid(idx: Int, dmg: Int) {
+        if (eHp[idx] <= 0) return
+        eHp[idx] -= dmg
+        eFlash[idx] = 0.1f
+        if (eHp[idx] <= 0) killEnemy(idx) else sfx.play(S_HIT, 0.3f, 1.5f)
+    }
+
+    private fun hurtDiver(j: Int, dmg: Int) {
+        if (dvHp[j] <= 0) return
+        dvHp[j] -= dmg
+        if (dvHp[j] <= 0) registerKill(dvx[j], dvy[j], 60 + wave * 5, ENEMY_COLORS[dvRow[j]], 0.25f)
+        else sfx.play(S_HIT, 0.3f, 1.5f)
+    }
+
+    private fun hurtBoss(dmg: Int) {
+        if (!bossOn) return
+        bossHp -= dmg
+        bossFlash = 0.08f
+        if (bossHp <= 0) killBoss() else if (Random.nextFloat() < 0.25f) sfx.play(S_HIT, 0.3f, 1.2f)
+    }
+
+    private fun killBoss() {
+        bossOn = false
+        registerKill(bossX, bossY, 500 + wave * 100, C_PINK, 0f)
+        for (k in 0 until 6) {
+            fx.burst(
+                bossX + (Random.nextFloat() - 0.5f) * 320f,
+                bossY + (Random.nextFloat() - 0.5f) * 140f,
+                if (k % 2 == 0) C_AMBER else C_RED, 24, 480f, 1.3f
+            )
+        }
+        addRing(bossX, bossY, 700f, C_PINK, 1.6f)
+        for (k in 0 until 3) spawnPower(bossX + (k - 1) * 120f, bossY + 40f)
+        ebN = 0
+        shake(0.6f)
+        sfx.play(S_BOMB, 0.9f)
+    }
+
+    private fun explode(x: Float, y: Float, r: Float, dmg: Int) {
+        fx.burst(x, y, C_AMBER, 16, 330f)
+        fx.burst(x, y, C_RED, 8, 220f)
+        addRing(x, y, r, C_AMBER, 3.5f)
+        sfx.play(S_BOOM, 0.4f, 1.4f)
+        shake(0.04f)
+        val rr = (r + 30f) * (r + 30f)
+        for (idx in eHp.indices) {
+            if (eHp[idx] <= 0) continue
+            val dx = enemyX(idx) - x
+            val dy = enemyY(idx) - y
+            if (dx * dx + dy * dy < rr) hurtGrid(idx, dmg)
+        }
+        for (j in 0 until dN) {
+            if (dvHp[j] <= 0) continue
+            val dx = dvx[j] - x
+            val dy = dvy[j] - y
+            if (dx * dx + dy * dy < rr) hurtDiver(j, dmg)
+        }
+        if (bossOn && abs(bossX - x) < 190f + r * 0.5f && abs(bossY - y) < 80f + r * 0.5f) hurtBoss(dmg)
     }
 
     private fun hitPlayer() {
         lives--
-        weapon = max(1, weapon - 1)
-        refreshInfo()
+        wLevel = max(1, wLevel - 1)
+        refreshWeapon()
         invuln = 2.2f
+        combo = 0
+        comboT = 0f
         shake(0.3f)
         fx.burst(sx, sy, C_PINK, 30, 450f)
+        addRing(sx, sy, 260f, C_PINK, 3f)
         sfx.play(S_BOOM, 0.8f)
         if (lives <= 0) over = true
     }
 
-    override fun update(dt: Float) {
+    // ================================================================ бонусы
+
+    private fun spawnPower(x: Float, y: Float) {
+        if (puN >= MAX_PU) return
+        var t = 0
+        for (tries in 0 until 6) {
+            var roll = Random.nextInt(P_WEIGHT_SUM)
+            t = 0
+            while (roll >= P_WEIGHTS[t]) { roll -= P_WEIGHTS[t]; t++ }
+            if (t == P_LIFE && lives >= 5) continue
+            if (t == P_BOMB && bombs >= 3) continue
+            break
+        }
+        pux[puN] = x; puy[puN] = y; put[puN] = t
+        puN++
+    }
+
+    private fun applyPower(t: Int, x: Float, y: Float) {
+        sfx.play(S_POWER, 0.8f)
+        gain(50)
+        fx.burst(x, y, P_COLORS[t], 18, 320f)
+        when (t) {
+            W_BLASTER, W_SPREAD, W_LASER, W_MISSILE -> {
+                if (weapon == t) {
+                    if (wLevel < 3) {
+                        wLevel++
+                        popup(x, y - 30f, P_NAMES[t] + " ур. " + wLevel, P_COLORS[t])
+                    } else {
+                        score += 100
+                        popup(x, y - 30f, "+100", P_COLORS[t])
+                    }
+                } else {
+                    weapon = t
+                    popup(x, y - 30f, P_NAMES[t], P_COLORS[t])
+                }
+                refreshWeapon()
+            }
+            P_SHIELD -> { shield = 8f; popup(x, y - 30f, P_NAMES[t], P_COLORS[t]) }
+            P_LIFE -> { lives = min(5, lives + 1); popup(x, y - 30f, "+1 жизнь", P_COLORS[t]) }
+            P_BOMB -> { bombs = min(3, bombs + 1); popup(x, y - 30f, "+1 бомба", P_COLORS[t]) }
+            P_RAPID -> { rapidT = 10f; popup(x, y - 30f, P_NAMES[t], P_COLORS[t]) }
+            P_X2 -> { x2T = 12f; popup(x, y - 30f, P_NAMES[t], P_COLORS[t]) }
+            else -> {
+                if (droneT <= 0f) {
+                    drX[0] = sx; drX[1] = sx; drY[0] = sy; drY[1] = sy
+                }
+                droneT = 14f
+                popup(x, y - 30f, P_NAMES[t], P_COLORS[t])
+            }
+        }
+    }
+
+    // ================================================================ враги
+
+    private fun addEnemyBullet(x: Float, y: Float, vxx: Float, vyy: Float, col: Int) {
+        if (ebN >= MAX_EB) return
+        ebx[ebN] = x; eby[ebN] = y; ebvx[ebN] = vxx; ebvy[ebN] = vyy; ebc[ebN] = col
+        ebN++
+    }
+
+    private fun enemyShot() {
+        for (t in 0 until 10) {
+            val c = Random.nextInt(ecols)
+            var r = maxRows - 1
+            while (r >= 0 && eHp[r * ecols + c] <= 0) r--
+            if (r < 0) continue
+            val idx = r * ecols + c
+            val x = enemyX(idx)
+            val y = enemyY(idx) + 24f
+            if (wave >= 3 && Random.nextFloat() < 0.3f) {
+                val dx = sx - x
+                val dy = sy - y
+                val d = max(1f, sqrt(dx * dx + dy * dy))
+                val sp = 420f + wave * 14f
+                addEnemyBullet(x, y, dx / d * sp, dy / d * sp, C_AMBER)
+            } else {
+                addEnemyBullet(x, y, 0f, 430f + wave * 18f, C_RED)
+            }
+            return
+        }
+    }
+
+    private fun startDiver() {
+        if (dN >= MAX_DV) return
+        for (t in 0 until 24) {
+            val idx = Random.nextInt(eHp.size)
+            if (eHp[idx] <= 0) continue
+            dvx[dN] = enemyX(idx)
+            dvy[dN] = enemyY(idx)
+            dvt[dN] = Random.nextFloat() * 6.28f
+            dvHp[dN] = eHp[idx]
+            dvRow[dN] = idx / ecols
+            dN++
+            eHp[idx] = 0
+            alive--
+            return
+        }
+    }
+
+    private fun removeDiver(j: Int) {
+        dN--
+        dvx[j] = dvx[dN]; dvy[j] = dvy[dN]; dvt[j] = dvt[dN]; dvHp[j] = dvHp[dN]; dvRow[j] = dvRow[dN]
+    }
+
+    private fun liveDivers(): Int {
+        var n = 0
+        for (j in 0 until dN) if (dvHp[j] > 0) n++
+        return n
+    }
+
+    private fun updateGrid(dt: Float) {
+        if (offY < 0f) {
+            offY = min(0f, offY + 320f * dt)
+            return
+        }
+        var minC = ecols
+        var maxC = -1
+        for (idx in eHp.indices) {
+            if (eHp[idx] > 0) {
+                val c = idx % ecols
+                if (c < minC) minC = c
+                if (c > maxC) maxC = c
+            }
+        }
+        if (maxC >= 0) {
+            val frac = 1f - alive.toFloat() / total
+            val sp = (80f + wave * 14f) * (1f + 1.3f * frac)
+            offX += dirF * sp * dt
+            val leftE = baseX + minC * spX + offX - 38f
+            val rightE = baseX + maxC * spX + offX + 38f
+            if (dirF > 0f && rightE > 1860f) { dirF = -1f; offY += 28f }
+            else if (dirF < 0f && leftE < 60f) { dirF = 1f; offY += 28f }
+        }
+        shootT -= dt
+        if (shootT <= 0f && alive > 0) {
+            shootT = max(0.35f, 1.4f - wave * 0.06f) * (0.6f + 0.8f * Random.nextFloat())
+            enemyShot()
+            if (wave >= 6 && Random.nextFloat() < 0.3f) enemyShot()
+        }
+        if (wave >= 2 && alive > 3) {
+            diveT -= dt
+            if (diveT <= 0f) {
+                diveT = max(1.6f, 6.5f - wave * 0.35f) * (0.7f + 0.6f * Random.nextFloat())
+                startDiver()
+            }
+        }
+    }
+
+    private fun updateDivers(dt: Float) {
+        var j = 0
+        while (j < dN) {
+            if (dvHp[j] <= 0) { removeDiver(j); continue }
+            dvt[j] += dt
+            dvy[j] += (330f + wave * 14f) * dt
+            val dxm = sx - dvx[j]
+            dvx[j] += dxm.coerceIn(-1f, 1f) * 170f * dt + cos(dvt[j] * 3f) * 150f * dt
+            if (abs(dvx[j] - sx) < 52f && abs(dvy[j] - sy) < 52f) {
+                if (shield > 0f) {
+                    hurtDiver(j, 99)
+                } else if (invuln <= 0f) {
+                    hitPlayer()
+                    dvHp[j] = 0
+                    fx.burst(dvx[j], dvy[j], ENEMY_COLORS[dvRow[j]], 18, 360f)
+                }
+            }
+            if (dvy[j] > VH + 70f) removeDiver(j) else j++
+        }
+    }
+
+    private fun bossFan(n: Int, step: Float, sp: Float) {
+        val half = (n - 1) / 2f
+        for (k in 0 until n) {
+            val a = (k - half) * step
+            addEnemyBullet(bossX, bossY + 60f, sin(a) * sp, cos(a) * sp, C_PINK)
+        }
+    }
+
+    private fun bossAimed(sp: Float) {
+        val dx = sx - bossX
+        val dy = sy - (bossY + 60f)
+        val d = max(1f, sqrt(dx * dx + dy * dy))
+        addEnemyBullet(bossX, bossY + 60f, dx / d * sp, dy / d * sp, C_AMBER)
+    }
+
+    private fun updateBoss(dt: Float) {
+        if (!bossIn) {
+            bossY += 160f * dt
+            if (bossY >= 230f) {
+                bossY = 230f
+                bossIn = true
+                bossT = 0f
+            }
+            return
+        }
+        bossT += dt
+        bossX = 960f + sin(bossT * 0.8f) * 620f
+        bossY = 230f + sin(bossT * 1.7f) * 24f
+        val frac = bossHp.toFloat() / bossMax
+        val ph = if (frac > 0.66f) 0 else if (frac > 0.33f) 1 else 2
+        val sp = 340f + wave * 6f
+        bossShootT -= dt
+        if (bossShootT <= 0f) {
+            when (ph) {
+                0 -> { bossFan(5, 0.28f, sp); bossShootT = 1.5f }
+                1 -> { bossFan(7, 0.22f, sp); bossAimed(sp + 80f); bossShootT = 1.1f }
+                else -> { bossFan(9, 0.2f, sp); bossAimed(sp + 120f); bossShootT = 0.9f }
+            }
+            sfx.play(S_SHOOT, 0.3f, 0.6f)
+        }
+        if (ph == 2) {
+            spiralT -= dt
+            if (spiralT <= 0f) {
+                spiralT = 0.11f
+                val a = sin(bossT * 2.2f) * 1.25f
+                addEnemyBullet(bossX, bossY + 60f, sin(a) * 300f, cos(a) * 300f, C_PINK)
+                addEnemyBullet(bossX, bossY + 60f, -sin(a) * 300f, cos(a) * 300f, C_PINK)
+            }
+        }
+    }
+
+    // ================================================================ пули
+
+    private fun splashR(): Float = 100f + 20f * wLevel
+
+    private fun steerMissile(i: Int, dt: Float) {
+        val x = pbx[i]
+        val y = pby[i]
+        var best = 1e12f
+        var tx = 0f
+        var ty = 0f
+        var found = false
+        for (idx in eHp.indices) {
+            if (eHp[idx] <= 0) continue
+            val ex = enemyX(idx)
+            val ey = enemyY(idx)
+            val d = (ex - x) * (ex - x) + (ey - y) * (ey - y)
+            if (d < best) { best = d; tx = ex; ty = ey; found = true }
+        }
+        for (j in 0 until dN) {
+            if (dvHp[j] <= 0) continue
+            val d = (dvx[j] - x) * (dvx[j] - x) + (dvy[j] - y) * (dvy[j] - y)
+            if (d < best) { best = d; tx = dvx[j]; ty = dvy[j]; found = true }
+        }
+        if (bossOn && bossY > -40f) {
+            val d = (bossX - x) * (bossX - x) + (bossY - y) * (bossY - y)
+            if (d < best) { best = d; tx = bossX; ty = bossY; found = true }
+        }
+        val sp0 = sqrt(pbvx[i] * pbvx[i] + pbvy[i] * pbvy[i])
+        val sp = min(950f, sp0 + 800f * dt)
+        if (found) {
+            val dx = tx - x
+            val dy = ty - y
+            val d = max(1f, sqrt(dx * dx + dy * dy))
+            val k = min(1f, dt * 4f)
+            pbvx[i] += (dx / d * sp - pbvx[i]) * k
+            pbvy[i] += (dy / d * sp - pbvy[i]) * k
+        } else {
+            pbvy[i] -= 800f * dt
+            pbvx[i] *= max(0f, 1f - 2f * dt)
+        }
+        if (Random.nextFloat() < 0.6f) fx.burst(x - pbvx[i] * 0.02f, y - pbvy[i] * 0.02f, C_AMBER, 1, 40f, 0.5f)
+    }
+
+    // true, если пулю нужно удалить
+    private fun bulletHit(i: Int): Boolean {
+        val x = pbx[i]
+        val y = pby[i]
+        val k = pbk[i]
+        val pierce = k == 1
+        for (idx in eHp.indices) {
+            if (eHp[idx] <= 0) continue
+            if (pierce && pbl[i] == idx) continue
+            if (abs(x - enemyX(idx)) < 40f && abs(y - enemyY(idx)) < 36f) {
+                if (k == 2) { explode(x, y, splashR(), pbd[i]); return true }
+                hurtGrid(idx, pbd[i])
+                if (pierce) pbl[i] = idx else return true
+            }
+        }
+        for (j in 0 until dN) {
+            if (dvHp[j] <= 0) continue
+            if (pierce && pbl[i] == 100 + j) continue
+            if (abs(x - dvx[j]) < 44f && abs(y - dvy[j]) < 42f) {
+                if (k == 2) { explode(x, y, splashR(), pbd[i]); return true }
+                hurtDiver(j, pbd[i])
+                if (pierce) pbl[i] = 100 + j else return true
+            }
+        }
+        if (bossOn && !(pierce && pbl[i] == 200) && abs(x - bossX) < 190f && abs(y - bossY) < 80f) {
+            if (k == 2) { explode(x, y, splashR(), pbd[i]); return true }
+            hurtBoss(pbd[i])
+            if (pierce) pbl[i] = 200 else return true
+        }
+        return false
+    }
+
+    // ================================================================ обновление
+
+    fun update(dt: Float) {
         stars.update(dt)
         if (over) return
+
         if (invuln > 0f) invuln -= dt
         if (shield > 0f) shield -= dt
+        if (rapidT > 0f) rapidT -= dt
+        if (x2T > 0f) x2T -= dt
+        if (bombT > 0f) bombT -= dt
+        if (bannerT > 0f) bannerT -= dt
+        if (bossFlash > 0f) bossFlash -= dt
+        if (comboT > 0f) {
+            comboT -= dt
+            if (comboT <= 0f) combo = 0
+        }
 
         // управление
         val tvx = (if (input.held(K_RIGHT)) 820f else 0f) - (if (input.held(K_LEFT)) 820f else 0f)
         val tvy = (if (input.held(K_DOWN)) 820f else 0f) - (if (input.held(K_UP)) 820f else 0f)
-        val k = min(1f, dt * 12f)
-        svx += (tvx - svx) * k
-        svy += (tvy - svy) * k
+        val kk = min(1f, dt * 12f)
+        svx += (tvx - svx) * kk
+        svy += (tvy - svy) * kk
         sx += svx * dt
         sy += svy * dt
         if (sx < 90f) { sx = 90f; svx = 0f }
         if (sx > 1830f) { sx = 1830f; svx = 0f }
-        if (sy < 640f) { sy = 640f; svy = 0f }
+        if (sy < 680f) { sy = 680f; svy = 0f }
         if (sy > 990f) { sy = 990f; svy = 0f }
 
         fireT -= dt
         if (fireT <= 0f) {
             fire()
-            fireT = 0.17f
+            fireT = FIRE_INT[weapon] * (if (rapidT > 0f) 0.55f else 1f)
         }
+
+        // дроны
+        if (droneT > 0f) {
+            droneT -= dt
+            val k2 = min(1f, dt * 10f)
+            for (d in 0 until 2) {
+                val tx = sx + (if (d == 0) -85f else 85f)
+                val ty = sy + 24f + sin(app.time * 3f + d * 3f) * 8f
+                drX[d] += (tx - drX[d]) * k2
+                drY[d] += (ty - drY[d]) * k2
+            }
+            droneFireT -= dt
+            if (droneFireT <= 0f) {
+                droneFireT = 0.28f
+                for (d in 0 until 2) addBullet(drX[d], drY[d] - 20f, 0f, -1100f, 1, 0, 0xFF69F0AE.toInt())
+            }
+        }
+
+        // враги
+        if (bossOn) updateBoss(dt) else updateGrid(dt)
+        updateDivers(dt)
 
         // пули игрока
         var i = 0
         while (i < pbN) {
-            pby[i] -= 1250f * dt
+            if (pbk[i] == 2) steerMissile(i, dt)
             pbx[i] += pbvx[i] * dt
-            if (pby[i] < -40f || pbx[i] < -40f || pbx[i] > VW + 40f) {
-                pbN--
-                pbx[i] = pbx[pbN]; pby[i] = pby[pbN]; pbvx[i] = pbvx[pbN]
-            } else i++
-        }
-
-        // построение
-        if (offY < 0f) {
-            offY = min(0f, offY + 320f * dt)
-        } else {
-            var minC = ecols
-            var maxC = -1
-            for (idx in eHp.indices) {
-                if (eHp[idx] > 0) {
-                    val c = idx % ecols
-                    if (c < minC) minC = c
-                    if (c > maxC) maxC = c
-                }
-            }
-            if (maxC >= 0) {
-                val frac = 1f - alive.toFloat() / total
-                val sp = (80f + wave * 14f) * (1f + 1.3f * frac)
-                offX += dirF * sp * dt
-                val leftE = baseX + minC * spX + offX - 38f
-                val rightE = baseX + maxC * spX + offX + 38f
-                if (dirF > 0f && rightE > 1860f) { dirF = -1f; offY += 34f }
-                else if (dirF < 0f && leftE < 60f) { dirF = 1f; offY += 34f }
-            }
-            // выстрелы врагов
-            shootT -= dt
-            if (shootT <= 0f && alive > 0) {
-                shootT = max(0.4f, 1.4f - wave * 0.07f) * (0.6f + 0.8f * Random.nextFloat())
-                for (t in 0 until 10) {
-                    val c = Random.nextInt(ecols)
-                    var r = rowsN - 1
-                    while (r >= 0 && eHp[r * ecols + c] <= 0) r--
-                    if (r >= 0 && ebN < 48) {
-                        ebx[ebN] = baseX + c * spX + offX
-                        eby[ebN] = baseY + r * spY + offY + 24f
-                        ebN++
-                        break
-                    }
-                }
-            }
-        }
-
-        // попадания по врагам
-        i = 0
-        while (i < pbN) {
-            var hit = false
-            for (idx in eHp.indices) {
-                if (eHp[idx] <= 0) continue
-                val c = idx % ecols
-                val r = idx / ecols
-                val ex = baseX + c * spX + offX
-                val ey = baseY + r * spY + offY
-                if (abs(pbx[i] - ex) < 40f && abs(pby[i] - ey) < 36f) {
-                    eHp[idx]--
-                    eFlash[idx] = 0.1f
-                    if (eHp[idx] <= 0) killEnemy(idx) else sfx.play(S_HIT, 0.3f, 1.5f)
-                    hit = true
-                    break
-                }
-            }
-            if (hit) {
-                pbN--
-                pbx[i] = pbx[pbN]; pby[i] = pby[pbN]; pbvx[i] = pbvx[pbN]
-            } else i++
+            pby[i] += pbvy[i] * dt
+            var remove = pby[i] < -60f || pby[i] > VH + 60f || pbx[i] < -60f || pbx[i] > VW + 60f
+            if (!remove) remove = bulletHit(i)
+            if (remove) removeBullet(i) else i++
         }
         for (idx in eFlash.indices) if (eFlash[idx] > 0f) eFlash[idx] -= dt
 
         // пули врагов
         i = 0
         while (i < ebN) {
-            eby[i] += (430f + wave * 18f) * dt
-            var remove = eby[i] > VH + 30f
-            if (!remove && abs(ebx[i] - sx) < 32f && abs(eby[i] - sy) < 40f) {
+            ebx[i] += ebvx[i] * dt
+            eby[i] += ebvy[i] * dt
+            var remove = eby[i] > VH + 30f || eby[i] < -60f || ebx[i] < -40f || ebx[i] > VW + 40f
+            if (!remove && abs(ebx[i] - sx) < 30f && abs(eby[i] - sy) < 38f) {
                 if (shield > 0f) {
                     fx.burst(ebx[i], eby[i], C_CYAN, 8, 250f, 0.7f)
                     remove = true
@@ -1768,9 +1331,10 @@ class ShooterGame(app: App) : Game(app) {
             }
             if (remove) {
                 ebN--
-                ebx[i] = ebx[ebN]; eby[i] = eby[ebN]
+                ebx[i] = ebx[ebN]; eby[i] = eby[ebN]; ebvx[i] = ebvx[ebN]; ebvy[i] = ebvy[ebN]; ebc[i] = ebc[ebN]
             } else i++
         }
+        if (over) return
 
         // бонусы
         i = 0
@@ -1778,14 +1342,7 @@ class ShooterGame(app: App) : Game(app) {
             puy[i] += 210f * dt
             var remove = puy[i] > VH + 40f
             if (!remove && abs(pux[i] - sx) < 54f && abs(puy[i] - sy) < 58f) {
-                when (put[i]) {
-                    0 -> { weapon = min(3, weapon + 1); refreshInfo() }
-                    1 -> shield = 7f
-                    else -> lives = min(5, lives + 1)
-                }
-                sfx.play(S_POWER, 0.8f)
-                add(50)
-                fx.burst(pux[i], puy[i], C_ACCENT, 18, 320f)
+                applyPower(put[i], pux[i], puy[i])
                 remove = true
             }
             if (remove) {
@@ -1794,43 +1351,160 @@ class ShooterGame(app: App) : Game(app) {
             } else i++
         }
 
+        // всплывающие надписи
+        i = 0
+        while (i < ptN) {
+            ptl[i] -= dt * 1.1f
+            pty[i] -= 60f * dt
+            if (ptl[i] <= 0f) {
+                ptN--
+                ptx[i] = ptx[ptN]; pty[i] = pty[ptN]; ptl[i] = ptl[ptN]; ptc[i] = ptc[ptN]; ptxt[i] = ptxt[ptN]
+            } else i++
+        }
+
+        // волны взрывов
+        i = 0
+        while (i < rgN) {
+            rgt[i] += dt * rgs[i]
+            if (rgt[i] >= 1f) {
+                rgN--
+                rgx[i] = rgx[rgN]; rgy[i] = rgy[rgN]; rgt[i] = rgt[rgN]; rgr[i] = rgr[rgN]
+                rgs[i] = rgs[rgN]; rgc[i] = rgc[rgN]
+            } else i++
+        }
+
         // вторжение
-        if (offY >= 0f) {
+        if (!bossOn && offY >= 0f) {
             for (idx in eHp.indices) {
-                if (eHp[idx] > 0) {
-                    val r = idx / ecols
-                    if (baseY + r * spY + offY + 26f >= sy - 44f) {
-                        over = true
-                        shake(0.4f)
-                        return
-                    }
+                if (eHp[idx] > 0 && enemyY(idx) + 26f >= 860f) {
+                    over = true
+                    shake(0.4f)
+                    return
                 }
             }
         }
 
-        // новая волна
-        if (alive <= 0) {
-            wave++
-            add(100 * (wave - 1))
+        // смена уровня
+        if (clearDelay > 0f) {
+            clearDelay -= dt
+            if (clearDelay <= 0f) {
+                wave++
+                spawnWave()
+            }
+        } else if (alive <= 0 && !bossOn && liveDivers() == 0) {
+            clearDelay = 2.2f
+            ebN = 0
+            val bonus = 100 * wave
+            score += bonus
             sfx.play(S_SCORE)
-            refreshInfo()
-            spawnWave()
+            var sub = "Бонус +$bonus"
+            if (wave % 3 == 0 && bombs < 3) {
+                bombs++
+                sub += "   +1 бомба"
+            }
+            banner("УРОВЕНЬ $wave ПРОЙДЕН", sub, C_ACCENT)
         }
     }
 
-    override fun draw(c: Canvas) {
-        fillP.shader = bg
+    // ================================================================ рисование
+
+    private fun drawBoss(c: Canvas) {
+        val x = bossX
+        val y = bossY
+        val body = if (bossFlash > 0f) 0xFFFFFFFF.toInt()
+        else lerpColor(C_PURPLE, C_RED, 1f - bossHp.toFloat() / bossMax)
+        val frac = bossHp.toFloat() / bossMax
+        val coreCol = if (frac > 0.66f) C_CYAN else if (frac > 0.33f) C_AMBER else C_RED
+        c.rbox(x - 190f, y - 14f, 100f, 60f, 24f, alphaOf(body, 0.75f))
+        c.rbox(x + 90f, y - 14f, 100f, 60f, 24f, alphaOf(body, 0.75f))
+        c.rbox(x - 150f, y + 30f, 26f, 50f, 10f, 0xFF2A3350.toInt())
+        c.rbox(x + 124f, y + 30f, 26f, 50f, 10f, 0xFF2A3350.toInt())
+        c.rbox(x - 12f, y + 55f, 24f, 40f, 8f, C_AMBER)
+        c.rbox(x - 110f, y - 70f, 220f, 140f, 44f, body)
+        c.rbox(x - 90f, y - 60f, 180f, 22f, 11f, alphaOf(0xFFFFFFFF.toInt(), 0.28f))
+        c.disc(x - 62f, y - 6f, 12f, C_DARK)
+        c.disc(x + 62f, y - 6f, 12f, C_DARK)
+        c.disc(x - 62f, y - 6f, 6f, coreCol)
+        c.disc(x + 62f, y - 6f, 6f, coreCol)
+        c.disc(x, y + 6f, 36f, C_DARK)
+        c.disc(x, y + 6f, 26f * (0.85f + 0.15f * sin(app.time * 6f)), coreCol)
+        c.disc(x - 7f, y - 1f, 7f, alphaOf(0xFFFFFFFF.toInt(), 0.7f))
+    }
+
+    private fun drawTimer(c: Canvas, lab: String, t: Float, mx: Float, col: Int) {
+        c.rbox(timX, 140f, 190f, 34f, 17f, C_PILL)
+        c.rbox(timX, 140f, 190f * (t / mx).coerceIn(0.05f, 1f), 34f, 17f, alphaOf(col, 0.55f))
+        c.label(lab, timX + 95f, 165f, 22f, C_TEXT)
+        timX += 200f
+    }
+
+    private fun drawHud(c: Canvas) {
+        c.pill(60f, 34f, 270f, "СЧЁТ", scoreText())
+        c.pill(350f, 34f, 270f, "РЕКОРД", bestText())
+
+        val w = 70f + max(lives, 3) * 46f
+        c.rbox(640f, 34f, w, 96f, 24f, C_PILL)
+        c.rline(640f, 34f, w, 96f, 24f, 0x22FFFFFF, 2f)
+        for (i in 0 until lives) c.heart(640f + 46f + i * 46f, 80f, 15f, C_RED)
+
+        val bx = 640f + w + 20f
+        c.rbox(bx, 34f, 220f, 96f, 24f, C_PILL)
+        c.rline(bx, 34f, 220f, 96f, 24f, 0x22FFFFFF, 2f)
+        c.label("БОМБЫ", bx + 24f, 68f, 22f, C_MUTED, Paint.Align.LEFT)
+        for (i in 0 until 3) {
+            val cxb = bx + 50f + i * 58f
+            if (i < bombs) {
+                c.disc(cxb, 100f, 18f, C_YELLOW)
+                c.disc(cxb - 5f, 95f, 5f, alphaOf(0xFFFFFFFF.toInt(), 0.7f))
+            } else {
+                c.disc(cxb, 100f, 18f, alphaOf(C_MUTED, 0.25f))
+            }
+        }
+
+        c.label(waveStr, 1860f, 74f, 44f, C_TEXT, Paint.Align.RIGHT)
+        c.label(weaponStr, 1860f, 116f, 32f, W_COLORS[weapon], Paint.Align.RIGHT)
+
+        val m = mult()
+        if (m > 1) {
+            c.label(COMBO_STR[m], 1315f, 82f, 42f, C_AMBER)
+            c.rbox(1215f, 98f, 200f * (comboT / 2.4f).coerceIn(0f, 1f), 8f, 4f, alphaOf(C_AMBER, 0.8f))
+        }
+
+        timX = 60f
+        if (shield > 0f) drawTimer(c, "Щит", shield, 8f, P_COLORS[P_SHIELD])
+        if (rapidT > 0f) drawTimer(c, "Скорость", rapidT, 10f, P_COLORS[P_RAPID])
+        if (x2T > 0f) drawTimer(c, "Очки x2", x2T, 12f, P_COLORS[P_X2])
+        if (droneT > 0f) drawTimer(c, "Дроны", droneT, 14f, P_COLORS[P_DRONE])
+
+        if (bossOn) {
+            val bx0 = 980f
+            val bw = 880f
+            c.rbox(bx0, 146f, bw, 20f, 10f, C_PILL)
+            c.rbox(bx0, 146f, max(10f, bw * bossHp.toFloat() / bossMax), 20f, 10f, C_RED)
+            c.rline(bx0, 146f, bw, 20f, 10f, 0x22FFFFFF, 2f)
+            c.label("БОСС", bx0 - 16f, 166f, 28f, C_RED, Paint.Align.RIGHT)
+        }
+
+        c.label(
+            "Стрелки — полёт        OK — бомба        Назад — пауза",
+            960f, 1046f, 28f, alphaOf(C_MUTED, 0.9f)
+        )
+    }
+
+    fun draw(c: Canvas) {
+        fillP.shader = themes[(wave - 1) % themes.size]
         c.drawRect(0f, 0f, VW, VH, fillP)
         fillP.shader = null
         stars.draw(c)
+        if (!bossOn) c.box(0f, 860f, VW, 2f, alphaOf(C_RED, 0.15f))
 
-        // враги
+        // враги строя
         for (idx in eHp.indices) {
             if (eHp[idx] <= 0) continue
             val col = idx % ecols
             val r = idx / ecols
-            val ex = baseX + col * spX + offX
-            val ey = baseY + r * spY + offY + sin(app.time * 3f + col * 0.7f) * 5f
+            val ex = enemyX(idx)
+            val ey = enemyY(idx) + sin(app.time * 3f + col * 0.7f) * 5f
             val base = if (eFlash[idx] > 0f) 0xFFFFFFFF.toInt() else ENEMY_COLORS[r]
             c.rbox(ex - 50f, ey - 8f, 22f, 26f, 8f, alphaOf(base, 0.8f))
             c.rbox(ex + 28f, ey - 8f, 22f, 26f, 8f, alphaOf(base, 0.8f))
@@ -1838,29 +1512,81 @@ class ShooterGame(app: App) : Game(app) {
             c.rbox(ex - 27f, ey - 18f, 54f, 10f, 5f, alphaOf(0xFFFFFFFF.toInt(), 0.3f))
             c.disc(ex - 13f, ey + 2f, 7f, 0xFFFFFFFF.toInt())
             c.disc(ex + 13f, ey + 2f, 7f, 0xFFFFFFFF.toInt())
-            c.disc(ex - 13f, ey + 4f, 3.5f, 0xFF05080D.toInt())
-            c.disc(ex + 13f, ey + 4f, 3.5f, 0xFF05080D.toInt())
+            c.disc(ex - 13f, ey + 4f, 3.5f, C_DARK)
+            c.disc(ex + 13f, ey + 4f, 3.5f, C_DARK)
             if (eHp[idx] > 1) c.rline(ex - 35f, ey - 22f, 70f, 44f, 16f, alphaOf(0xFFFFFFFF.toInt(), 0.8f), 3f)
         }
 
-        // бонусы
-        for (i in 0 until puN) {
-            val col = when (put[i]) { 0 -> C_AMBER; 1 -> C_CYAN; else -> C_ACCENT }
-            val s = when (put[i]) { 0 -> "W"; 1 -> "S"; else -> "+" }
-            c.disc(pux[i], puy[i], 36f, alphaOf(col, 0.22f))
-            c.disc(pux[i], puy[i], 24f, col)
-            c.label(s, pux[i], puy[i] + 10f, 30f, 0xFF05080D.toInt())
+        // пикирующие
+        for (j in 0 until dN) {
+            if (dvHp[j] <= 0) continue
+            val col = ENEMY_COLORS[dvRow[j]]
+            c.save()
+            c.translate(dvx[j], dvy[j])
+            c.rbox(-6f, -70f, 12f, 40f, 6f, alphaOf(col, 0.35f))
+            pathA.rewind()
+            pathA.moveTo(0f, 40f)
+            pathA.lineTo(36f, -26f)
+            pathA.lineTo(0f, -10f)
+            pathA.lineTo(-36f, -26f)
+            pathA.close()
+            c.pfill(pathA, col)
+            c.disc(0f, -4f, 9f, 0xFFFFFFFF.toInt())
+            c.disc(0f, -2f, 4.5f, C_DARK)
+            c.restore()
         }
 
-        // пули
-        for (i in 0 until pbN) {
-            c.rbox(pbx[i] - 12f, pby[i] - 22f, 24f, 50f, 12f, alphaOf(C_CYAN, 0.2f))
-            c.rbox(pbx[i] - 4f, pby[i] - 16f, 8f, 32f, 4f, C_CYAN)
+        if (bossOn) drawBoss(c)
+
+        // бонусы
+        for (i in 0 until puN) {
+            c.pickupIcon(put[i], pux[i], puy[i] + sin(app.time * 5f + i) * 4f)
         }
+
+        // пули игрока
+        for (i in 0 until pbN) {
+            when (pbk[i]) {
+                1 -> {
+                    c.rbox(pbx[i] - 8f, pby[i] - 44f, 16f, 90f, 8f, alphaOf(C_PURPLE, 0.3f))
+                    c.rbox(pbx[i] - 3f, pby[i] - 38f, 6f, 76f, 3f, 0xFFFFFFFF.toInt())
+                }
+                2 -> {
+                    c.save()
+                    c.translate(pbx[i], pby[i])
+                    c.rotate(atan2(pbvy[i], pbvx[i]) * 57.29578f + 90f)
+                    c.rbox(-5f, 10f, 10f, 22f, 5f, alphaOf(C_AMBER, 0.8f))
+                    c.rbox(-7f, -18f, 14f, 34f, 7f, 0xFFE0E6F0.toInt())
+                    c.rbox(-7f, -18f, 14f, 10f, 5f, C_RED)
+                    c.restore()
+                }
+                else -> {
+                    c.rbox(pbx[i] - 12f, pby[i] - 22f, 24f, 50f, 12f, alphaOf(pbc[i], 0.2f))
+                    c.rbox(pbx[i] - 4f, pby[i] - 16f, 8f, 32f, 4f, pbc[i])
+                }
+            }
+        }
+
+        // пули врагов
         for (i in 0 until ebN) {
-            c.disc(ebx[i], eby[i], 17f, alphaOf(C_RED, 0.25f))
-            c.disc(ebx[i], eby[i], 9f, C_RED)
-            c.disc(ebx[i], eby[i], 4f, 0xFFFFFFFF.toInt())
+            val big = if (ebc[i] == C_PINK) 1.3f else 1f
+            c.disc(ebx[i], eby[i], 17f * big, alphaOf(ebc[i], 0.25f))
+            c.disc(ebx[i], eby[i], 9f * big, ebc[i])
+            c.disc(ebx[i], eby[i], 4f * big, 0xFFFFFFFF.toInt())
+        }
+
+        // дроны
+        if (droneT > 0f && !over) {
+            val dc = P_COLORS[P_DRONE]
+            for (d in 0 until 2) {
+                pathA.rewind()
+                pathA.moveTo(drX[d], drY[d] - 16f)
+                pathA.lineTo(drX[d] + 12f, drY[d])
+                pathA.lineTo(drX[d], drY[d] + 14f)
+                pathA.lineTo(drX[d] - 12f, drY[d])
+                pathA.close()
+                c.pfill(pathA, dc)
+                c.disc(drX[d], drY[d], 4f, 0xFFFFFFFF.toInt())
+            }
         }
 
         // корабль
@@ -1881,7 +1607,7 @@ class ShooterGame(app: App) : Game(app) {
             pathA.lineTo(sx - 42f, sy + 36f)
             pathA.close()
             c.pfill(pathA, C_PINK)
-            c.disc(sx, sy - 6f, 11f, C_CYAN)
+            c.disc(sx, sy - 6f, 11f, W_COLORS[weapon])
             c.disc(sx - 3f, sy - 9f, 4f, alphaOf(0xFFFFFFFF.toInt(), 0.8f))
             if (shield > 0f) {
                 val a = if (shield < 2f) 0.4f + 0.4f * sin(app.time * 18f) else 0.9f
@@ -1889,7 +1615,30 @@ class ShooterGame(app: App) : Game(app) {
                 c.disc(sx, sy, 66f, alphaOf(C_CYAN, 0.1f))
             }
         }
-        hud(c, info)
+
+        // волны взрывов
+        for (i in 0 until rgN) {
+            val t = rgt[i]
+            val e = 1f - (1f - t) * (1f - t)
+            c.ring(rgx[i], rgy[i], rgr[i] * e, alphaOf(rgc[i], 1f - t), 2f + 8f * (1f - t))
+        }
+
+        // всплывающие надписи
+        for (i in 0 until ptN) {
+            c.label(ptxt[i], ptx[i], pty[i], 34f, alphaOf(ptc[i], min(1f, ptl[i] * 2f)))
+        }
+
+        // вспышка бомбы
+        if (bombT > 0f) c.box(0f, 0f, VW, VH, alphaOf(0xFFFFFFFF.toInt(), (bombT / 0.8f) * 0.5f))
+
+        // надпись уровня
+        if (bannerT > 0f) {
+            val a = min(min(1f, (2.4f - bannerT) * 4f), min(1f, bannerT * 2.5f))
+            c.label(bannerTitle, 960f, 480f, 96f, alphaOf(bannerCol, a))
+            c.label(bannerSub, 960f, 550f, 42f, alphaOf(C_MUTED, a))
+        }
+
+        drawHud(c)
     }
 }
 
@@ -1904,15 +1653,12 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
     var time = 0f
     @Volatile var wantPause = false
 
-    private val games: Array<Game> = arrayOf(ArkanoidGame(this), SnakeGame(this), TetrisGame(this), ShooterGame(this))
-    private var cur: Game? = null
+    private val game = ShooterGame(this)
     private var state = ST_MENU
-    private var row = 0
-    private var col = 0
+    private var menuIdx = 0
     private var modalIdx = 0
     private var newRecord = false
-    private val cardAnim = FloatArray(4)
-    private val btnAnim = FloatArray(2)
+    private val btnAnim = FloatArray(3)
     private val stars = Starfield(2, 50, 10f, 28f)
 
     private val itemsPause = arrayOf("Продолжить", "Начать заново", "В главное меню")
@@ -1920,8 +1666,14 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
     private val itemsExit = arrayOf("Остаться", "Закрыть приложение")
 
     private val bgShader = LinearGradient(0f, 0f, 0f, VH, 0xFF0E1830.toInt(), 0xFF05070D.toInt(), Shader.TileMode.CLAMP)
-    private val glowGreen = RadialGradient(0f, 0f, 700f, alphaOf(C_ACCENT, 0.2f), alphaOf(C_ACCENT, 0f), Shader.TileMode.CLAMP)
+    private val glowPink = RadialGradient(0f, 0f, 700f, alphaOf(C_PINK, 0.18f), alphaOf(C_PINK, 0f), Shader.TileMode.CLAMP)
     private val glowBlue = RadialGradient(0f, 0f, 760f, alphaOf(C_CYAN, 0.16f), alphaOf(C_CYAN, 0f), Shader.TileMode.CLAMP)
+
+    private val menuBtnX = 100f
+    private val menuBtnY = 480f
+    private val menuBtnW = 560f
+    private val menuBtnH = 100f
+    private val menuBtnStep = 130f
 
     fun requestPause() { wantPause = true }
 
@@ -1956,20 +1708,15 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
         }
         stars.update(dt)
         val k = min(1f, dt * 14f)
-        for (i in 0 until 4) {
-            val tgt = if (state == ST_MENU && row == 0 && col == i) 1f else 0f
-            cardAnim[i] += (tgt - cardAnim[i]) * k
-        }
-        for (i in 0 until 2) {
-            val tgt = if (state == ST_MENU && row == 1 && col == i) 1f else 0f
+        for (i in 0 until 3) {
+            val tgt = if (state == ST_MENU && menuIdx == i) 1f else 0f
             btnAnim[i] += (tgt - btnAnim[i]) * k
         }
         if (shake > 0f) shake = max(0f, shake - dt)
-        val g = cur
-        if (state == ST_PLAY && g != null) {
-            g.update(dt)
+        if (state == ST_PLAY) {
+            game.update(dt)
             fx.update(dt)
-            if (g.over) finishGame(g)
+            if (game.over) finishGame()
         } else if (state == ST_OVER) {
             fx.update(dt)
         }
@@ -1980,7 +1727,7 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
             ST_MENU -> menuKey(k, rep)
             ST_PLAY -> {
                 if (!rep) {
-                    if (k == K_BACK || k == K_PAUSE) openPause() else cur?.onPress(k)
+                    if (k == K_BACK || k == K_PAUSE) openPause() else game.onPress(k)
                 }
             }
             else -> modalKey(k, rep)
@@ -1988,12 +1735,9 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
     }
 
     private fun menuKey(k: Int, rep: Boolean) {
-        val n = if (row == 0) 4 else 2
         when (k) {
-            K_LEFT -> { col = (col + n - 1) % n; sfx.play(S_NAV, 0.6f) }
-            K_RIGHT -> { col = (col + 1) % n; sfx.play(S_NAV, 0.6f) }
-            K_DOWN -> if (row == 0) { row = 1; col = if (col < 2) 0 else 1; sfx.play(S_NAV, 0.6f) }
-            K_UP -> if (row == 1) { row = 0; col = if (col == 0) 1 else 2; sfx.play(S_NAV, 0.6f) }
+            K_UP -> { menuIdx = (menuIdx + 2) % 3; sfx.play(S_NAV, 0.6f) }
+            K_DOWN -> { menuIdx = (menuIdx + 1) % 3; sfx.play(S_NAV, 0.6f) }
             K_OK -> if (!rep) activateMenu()
             K_BACK -> if (!rep) openExit()
         }
@@ -2018,18 +1762,10 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
     private fun onTap(x: Float, y: Float) {
         when (state) {
             ST_MENU -> {
-                for (i in 0 until 4) {
-                    val cl = 100f + i * (CARD_W + 40f)
-                    if (x in cl..(cl + CARD_W) && y in CARD_Y..(CARD_Y + CARD_H)) {
-                        row = 0; col = i
-                        activateMenu()
-                        return
-                    }
-                }
-                for (i in 0 until 2) {
-                    val bl = BTN_X0 + i * (BTN_W + 40f)
-                    if (x in bl..(bl + BTN_W) && y in BTN_Y..(BTN_Y + BTN_H)) {
-                        row = 1; col = i
+                for (i in 0 until 3) {
+                    val by = menuBtnY + i * menuBtnStep
+                    if (x in menuBtnX..(menuBtnX + menuBtnW) && y in by..(by + menuBtnH)) {
+                        menuIdx = i
                         activateMenu()
                         return
                     }
@@ -2051,14 +1787,16 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
     }
 
     private fun activateMenu() {
-        if (row == 0) {
-            sfx.play(S_SELECT)
-            startGame(games[col])
-        } else if (col == 0) {
-            sfx.enabled = !sfx.enabled
-            sfx.play(S_SELECT)
-        } else {
-            openExit()
+        when (menuIdx) {
+            0 -> {
+                sfx.play(S_SELECT)
+                startGame()
+            }
+            1 -> {
+                sfx.enabled = !sfx.enabled
+                sfx.play(S_SELECT)
+            }
+            else -> openExit()
         }
     }
 
@@ -2080,11 +1818,10 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
         sfx.play(S_SELECT, 0.6f)
     }
 
-    private fun startGame(g: Game) {
-        cur = g
-        g.score = 0
-        g.over = false
-        g.reset()
+    private fun startGame() {
+        game.score = 0
+        game.over = false
+        game.reset()
         fx.clear()
         shake = 0f
         state = ST_PLAY
@@ -2092,14 +1829,13 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
 
     private fun toMenu() {
         state = ST_MENU
-        cur = null
         fx.clear()
         shake = 0f
         sfx.play(S_NAV, 0.6f)
     }
 
-    private fun finishGame(g: Game) {
-        newRecord = records.submit(g.id, g.score)
+    private fun finishGame() {
+        newRecord = records.submit(game.id, game.score)
         state = ST_OVER
         modalIdx = 0
         shake = max(shake, 0.4f)
@@ -2111,10 +1847,10 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
         when (state) {
             ST_PAUSE -> when (i) {
                 0 -> resume()
-                1 -> startGame(cur!!)
+                1 -> startGame()
                 else -> toMenu()
             }
-            ST_OVER -> if (i == 0) startGame(cur!!) else toMenu()
+            ST_OVER -> if (i == 0) startGame() else toMenu()
             ST_EXIT -> if (i == 0) { state = ST_MENU } else exitApp()
         }
     }
@@ -2125,8 +1861,7 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
         val h = if (c.height > 0) c.height.toFloat() else RENDER_H.toFloat()
         c.drawColor(C_BG)
         c.scale(w / VW, h / VH)
-        val g = cur
-        if (state == ST_MENU || g == null) {
+        if (state == ST_MENU || state == ST_EXIT) {
             drawMenu(c)
         } else {
             c.save()
@@ -2134,15 +1869,11 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
                 val a = min(shake, 0.3f) * 40f
                 c.translate((Random.nextFloat() - 0.5f) * a, (Random.nextFloat() - 0.5f) * a)
             }
-            g.draw(c)
+            game.draw(c)
             fx.draw(c)
             c.restore()
-            if (state != ST_PLAY) drawModal(c, g)
+            if (state != ST_PLAY) drawModal(c)
         }
-        if (state == ST_MENU) {
-            // модальное окно выхода рисуем поверх меню
-        }
-        if (state == ST_EXIT && (g == null)) drawModal(c, null)
     }
 
     private fun drawMenu(c: Canvas) {
@@ -2151,7 +1882,7 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
 
         c.save()
         c.translate(420f + sin(time * 0.25f) * 120f, 300f + cos(time * 0.2f) * 60f)
-        fillP.shader = glowGreen
+        fillP.shader = glowPink
         c.drawCircle(0f, 0f, 700f, fillP)
         c.restore()
         c.save()
@@ -2163,66 +1894,61 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
         stars.draw(c)
 
         // заголовок
-        textP.textSize = 92f
-        val w1 = textP.measureText("TV ")
-        c.label("TV ", 100f, 150f, 92f, C_TEXT, Paint.Align.LEFT)
-        c.label("ARCADE", 100f + w1, 150f, 92f, C_ACCENT, Paint.Align.LEFT)
-        c.label("Выберите игру", 1820f, 146f, 38f, C_MUTED, Paint.Align.RIGHT)
+        c.label("TV ARCADE", 100f, 130f, 48f, C_ACCENT, Paint.Align.LEFT)
+        c.label("КОСМОС", 100f, 270f, 140f, C_TEXT, Paint.Align.LEFT)
+        c.label("Космический шутер", 104f, 330f, 40f, C_MUTED, Paint.Align.LEFT)
 
-        for (i in 0 until 4) drawCard(c, i)
+        // рекорд
+        c.rbox(100f, 365f, 560f, 90f, 30f, alphaOf(C_PINK, 0.14f))
+        c.rline(100f, 365f, 560f, 90f, 30f, alphaOf(C_PINK, 0.45f), 2f)
+        c.label("Рекорд: " + records.get(game.id), 380f, 424f, 40f, C_PINK)
 
         // кнопки
-        for (i in 0 until 2) {
+        for (i in 0 until 3) {
             val a = btnAnim[i]
-            val bx = BTN_X0 + i * (BTN_W + 40f)
-            val isExit = i == 1
-            val hi = if (isExit) C_RED else C_ACCENT
+            val by = menuBtnY + i * menuBtnStep
+            val hi = if (i == 2) C_RED else C_ACCENT
             c.save()
-            c.translate(bx + BTN_W / 2f, BTN_Y + BTN_H / 2f)
+            c.translate(menuBtnX + menuBtnW / 2f, by + menuBtnH / 2f)
             val s = 1f + 0.05f * a
             c.scale(s, s)
-            c.rbox(-BTN_W / 2f, -BTN_H / 2f, BTN_W, BTN_H, 28f, lerpColor(C_PANEL, C_PANEL_HI, a))
-            c.rline(-BTN_W / 2f, -BTN_H / 2f, BTN_W, BTN_H, 28f, alphaOf(hi, 0.2f + 0.8f * a), 3f + 2f * a)
-            val text = if (i == 0) (if (sfx.enabled) "Звук: ВКЛ" else "Звук: ВЫКЛ") else "Выход"
-            c.label(text, 0f, 14f, 42f, C_TEXT)
+            c.rbox(-menuBtnW / 2f, -menuBtnH / 2f, menuBtnW, menuBtnH, 30f, lerpColor(C_PANEL, C_PANEL_HI, a))
+            c.rline(-menuBtnW / 2f, -menuBtnH / 2f, menuBtnW, menuBtnH, 30f, alphaOf(hi, 0.2f + 0.8f * a), 3f + 2f * a)
+            val text = when (i) {
+                0 -> "Играть"
+                1 -> if (sfx.enabled) "Звук: ВКЛ" else "Звук: ВЫКЛ"
+                else -> "Выход"
+            }
+            c.label(text, 0f, 15f, 46f, C_TEXT)
             c.restore()
         }
+        c.label("Каждый 5-й уровень — босс!", 100f, 915f, 34f, C_AMBER, Paint.Align.LEFT)
+
+        // справочник оружия и бонусов
+        c.rbox(800f, 90f, 1020f, 900f, 36f, C_PILL)
+        c.rline(800f, 90f, 1020f, 900f, 36f, 0x22FFFFFF, 2f)
+        c.label("Оружие и бонусы", 840f, 160f, 44f, C_TEXT, Paint.Align.LEFT)
+        for (col in 0 until 2) {
+            val x0 = 850f + col * 490f
+            for (row in 0 until 5) {
+                val t = col * 5 + row
+                val y = 270f + row * 135f
+                c.pickupIcon(t, x0 + 30f, y)
+                c.label(P_NAMES[t], x0 + 90f, y - 2f, 34f, C_TEXT, Paint.Align.LEFT)
+                c.label(P_DESC[t], x0 + 90f, y + 34f, 24f, C_MUTED, Paint.Align.LEFT)
+            }
+        }
+        c.label("Такое же оружие улучшается до 3 уровня", 840f, 950f, 28f, C_MUTED, Paint.Align.LEFT)
 
         // подсказки
         c.keyHint(520f, 1030f, "Стрелки", "выбор")
         c.keyHint(960f, 1030f, "OK", "запуск")
         c.keyHint(1380f, 1030f, "Назад", "выход")
 
-        if (state == ST_EXIT) drawModal(c, null)
+        if (state == ST_EXIT) drawModal(c)
     }
 
-    private fun drawCard(c: Canvas, i: Int) {
-        val g = games[i]
-        val a = cardAnim[i]
-        val accent = g.accent
-        val cxp = 100f + i * (CARD_W + 40f) + CARD_W / 2f
-        val cyp = CARD_Y + CARD_H / 2f - 16f * a
-        val hw = CARD_W / 2f
-        val hh = CARD_H / 2f
-        c.save()
-        c.translate(cxp, cyp)
-        val s = 1f + 0.07f * a
-        c.scale(s, s)
-        if (a > 0.02f) c.rbox(-hw + 8f, -hh + 24f, CARD_W - 16f, CARD_H, 40f, alphaOf(0xFF000000.toInt(), 0.5f * a))
-        c.rbox(-hw, -hh, CARD_W, CARD_H, 36f, lerpColor(C_PANEL, C_PANEL_HI, a))
-        if (a > 0.02f) c.rline(-hw - 7f, -hh - 7f, CARD_W + 14f, CARD_H + 14f, 43f, alphaOf(accent, 0.2f * a), 14f)
-        c.rline(-hw, -hh, CARD_W, CARD_H, 36f, alphaOf(accent, 0.2f + 0.8f * a), 3f + 3f * a)
-        c.icon(i, 0f, -120f, accent)
-        c.label(g.title, 0f, 85f, 58f, C_TEXT)
-        c.label(g.tag1, 0f, 140f, 29f, C_MUTED)
-        c.label(g.tag2, 0f, 180f, 29f, C_MUTED)
-        c.rbox(-hw + 36f, hh - 112f, CARD_W - 72f, 70f, 35f, alphaOf(accent, 0.14f))
-        c.rline(-hw + 36f, hh - 112f, CARD_W - 72f, 70f, 35f, alphaOf(accent, 0.45f), 2f)
-        c.label("Рекорд: " + records.get(g.id), 0f, hh - 63f, 36f, accent)
-        c.restore()
-    }
-
-    private fun drawModal(c: Canvas, g: Game?) {
+    private fun drawModal(c: Canvas) {
         c.box(0f, 0f, VW, VH, C_DIM)
         val items = modalItems()
         val n = items.size
@@ -2237,9 +1963,12 @@ class App(ctx: Context, private val exitApp: () -> Unit) {
         val titleColor: Int
         val sub: String
         when (state) {
-            ST_PAUSE -> { title = "ПАУЗА"; titleColor = C_AMBER; sub = g?.title ?: "" }
-            ST_OVER -> { title = "ИГРА ОКОНЧЕНА"; titleColor = C_RED; sub = "Результат: " + (g?.score ?: 0) }
-            else -> { title = "ВЫХОД"; titleColor = C_TEXT; sub = "Закрыть игровой центр?" }
+            ST_PAUSE -> { title = "ПАУЗА"; titleColor = C_AMBER; sub = "Уровень " + game.wave }
+            ST_OVER -> {
+                title = "ИГРА ОКОНЧЕНА"; titleColor = C_RED
+                sub = "Результат: " + game.score + "   Уровень " + game.wave
+            }
+            else -> { title = "ВЫХОД"; titleColor = C_TEXT; sub = "Закрыть игру?" }
         }
         c.label(title, VW / 2f, by + 105f, 76f, titleColor)
         c.label(sub, VW / 2f, by + 168f, 42f, C_MUTED)
