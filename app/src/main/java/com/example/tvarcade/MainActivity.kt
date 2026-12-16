@@ -18,22 +18,43 @@ class MainActivity : Activity() {
     private lateinit var webView: WebView
 
     // Полифил для старых WebView (ctx.roundRect появился в Chrome 99+)
-    private val polyfill = """
+    // Облегчение для слабых ТВ: убираем блюры, свечения и тяжёлые эффекты
+    private val perfPatch = """
+        <style>
+            * {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+            }
+            .game-icon { filter: none !important; }
+            .btn-tv, .game-card, .hud-exit-btn {
+                transition: transform 0.12s linear, border-color 0.12s linear !important;
+                will-change: transform;
+            }
+            .btn-tv:hover, .btn-tv.focused,
+            .btn-tv.danger:hover, .btn-tv.danger.focused,
+            .game-card:hover, .game-card.focused {
+                box-shadow: none !important;
+            }
+            .game-card.focused, .game-card:hover {
+                transform: scale(1.04) !important;
+            }
+            .hud-pill, .hud-bottom-hint { background: rgba(13, 19, 30, 0.92) !important; }
+            .modal-overlay { background: rgba(5, 8, 13, 0.95) !important; }
+            .modal-box { box-shadow: none !important; }
+            .new-record-banner { animation: none !important; }
+        </style>
         <script>
-        if (window.CanvasRenderingContext2D && !CanvasRenderingContext2D.prototype.roundRect) {
-            CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
-                if (typeof r === 'undefined') r = 0;
-                if (Array.isArray(r)) r = r[0] || 0;
-                r = Math.max(0, Math.min(r, w / 2, h / 2));
-                this.moveTo(x + r, y);
-                this.arcTo(x + w, y, x + w, y + h, r);
-                this.arcTo(x + w, y + h, x, y + h, r);
-                this.arcTo(x, y + h, x, y, r);
-                this.arcTo(x, y, x + w, y, r);
-                this.closePath();
-                return this;
-            };
-        }
+        // Тень канваса (shadowBlur) очень дорогая на ТВ: отключаем полностью
+        (function () {
+            var proto = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
+            if (proto) {
+                Object.defineProperty(proto, 'shadowBlur', {
+                    get: function () { return 0; },
+                    set: function (v) {},
+                    configurable: true
+                });
+            }
+        })();
         </script>
     """.trimIndent()
 
@@ -59,13 +80,12 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = false
-                cacheMode = WebSettings.LOAD_NO_CACHE
+                cacheMode = WebSettings.LOAD_DEFAULT
                 allowFileAccess = false
                 allowContentAccess = false
                 useWideViewPort = true
@@ -87,9 +107,19 @@ class MainActivity : Activity() {
         setContentView(webView)
 
         val html = assets.open("index.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val patched = html.replaceFirst("<head>", "<head>\n$polyfill")
 
-        // https baseUrl нужен, чтобы localStorage работал и рекорды сохранялись
+        val patched = html
+            .replaceFirst("<head>", "<head>\n$polyfill\n$perfPatch")
+            // Непрозрачный контекст: браузеру не нужно смешивать канвас с фоном
+            .replace("canvas.getContext('2d')", "canvas.getContext('2d', { alpha: false })")
+            // Ограничиваем внутреннее разрешение канваса до ~720p (растягивается на весь экран)
+            .replace(
+                "canvas.width = window.innerWidth;\n        canvas.height = window.innerHeight;",
+                "var __k = Math.min(1, 1280 / window.innerWidth);\n" +
+                "        canvas.width = Math.round(window.innerWidth * __k);\n" +
+                "        canvas.height = Math.round(window.innerHeight * __k);"
+            )
+
         webView.loadDataWithBaseURL(
             "https://tvarcade.local/",
             patched,
