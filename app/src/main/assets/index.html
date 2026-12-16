@@ -1616,5 +1616,86 @@
     });
     window.addEventListener('click', () => document.body.focus());
 </script>
+    <!-- TV ARCADE 4K: вставить целиком перед </body>, после основного <script> -->
+<style>
+html{font-size:min(.8333vw,1.4815vh)} /* 16px на 1920x1080, дальше растёт вместе с экраном */
+body{background:#151233;font-family:Roboto,'Segoe UI',sans-serif}
+.tv-topbar{padding:2.5rem 6rem 1rem;background:none;border:0}
+.brand{font-size:2.6rem;gap:1rem}.brand span{color:#ffd23f;text-shadow:none}
+.topbar-actions{gap:1.5rem}
+.btn-tv{font-size:1.6rem;padding:1rem 2rem;border-radius:1rem;border:.3rem solid transparent;background:#25204f;transition:transform .12s}
+#main-menu{padding:1rem 6rem;min-height:0}
+.section-title{font-size:1.8rem;margin-bottom:3rem;text-transform:none;letter-spacing:0;color:#c9c4f2}
+.games-grid{gap:2.5rem;max-width:none}
+.game-card{--c:#35d6ed;background:#25204f;border:.45rem solid transparent;border-bottom:1.2rem solid var(--c);border-radius:2rem;padding:3.5rem 2rem 2.5rem;transition:transform .12s}
+.game-card[data-game=snake]{--c:#5be37d}.game-card[data-game=tetris]{--c:#ffd23f}.game-card[data-game=shooter]{--c:#ff6b8b}
+.game-icon{font-size:8rem;margin-bottom:2rem;filter:none}
+.game-title{font-size:2.8rem;margin-bottom:1rem}
+.game-desc{font-size:1.5rem;min-height:4.5rem;margin-bottom:2rem;color:#c9c4f2}
+.record-badge{font-size:1.5rem;padding:.6rem 1.6rem;background:#151233;border:0;color:var(--c)}
+.game-card:hover,.game-card.focused{background:#37307a;border-color:#fff;border-bottom-color:var(--c);transform:scale(1.06);box-shadow:none}
+.btn-tv:hover,.btn-tv.focused,.btn-tv.danger:hover,.btn-tv.danger.focused{border-color:#fff;background:#4a41a0;transform:scale(1.05);box-shadow:none}
+.controls-footer{font-size:1.4rem;padding:1.5rem 6rem 2.5rem;gap:4rem;background:none;border:0}
+#gameCanvas{position:absolute;left:0;top:8rem;width:100vw;height:calc(100vh - 13rem);object-fit:contain}
+.game-hud{top:1.2rem;left:4rem;right:4rem}
+.hud-pill{padding:.4rem 1.8rem;border:0;background:#25204f;backdrop-filter:none}
+.hud-label{font-size:1rem;text-transform:none}.hud-val{font-size:2.2rem}
+.hud-exit-btn{font-size:1.4rem;padding:1rem 2rem;backdrop-filter:none}
+.hud-bottom-hint{font-size:1.3rem;bottom:1.2rem;white-space:nowrap;backdrop-filter:none}
+.modal-overlay{backdrop-filter:none}
+.modal-box{max-width:48rem;padding:3.5rem 4rem;background:#25204f}
+.modal-title{font-size:4rem}.modal-subtitle{font-size:2rem}
+.modal-buttons .btn-tv{font-size:1.9rem;background:#37307a}
+.modal-buttons .btn-tv.focused{background:#6055cc}
+.new-record-banner{font-size:1.6rem;animation:none}
+</style>
+<script>
+// Старые WebView на ТВ не знают roundRect
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+  };
+}
+// Против лагов: холст всегда 1280x720 (растягивается на 4K), без размытых свечений
+resizeCanvas = () => { canvas.width = 1280; canvas.height = 720; };
+Object.defineProperty(ctx, 'shadowBlur', { get: () => 0, set: () => {} });
+const baseParticles = spawnParticles;
+spawnParticles = (x, y, color, count = 16, speed = 5) => {
+  baseParticles(x, y, color, Math.max(0, Math.min(count, 120 - particles.length)), speed);
+};
+// Комфорт: медленнее змейка и шар, шире платформа
+const baseSnake = initSnake;
+initSnake = () => { baseSnake(); snkStepInterval = 0.15; };
+const baseBall = resetArkanoidBall;
+resetArkanoidBall = () => { arkPaddle.w = 210; baseBall(); arkBall.speed = 430; };
+
+window.addEventListener('keydown', e => {
+  const key = normalizeTvKey(e);
+  // Удержание OK/Назад не должно прокликивать меню
+  if (e.repeat && ['Enter', 'Back', 'ArrowUp'].includes(key)) {
+    e.preventDefault(); e.stopImmediatePropagation(); return;
+  }
+  // Тетрис: поворот срабатывает и у стенки
+  if (appState === 'PLAYING' && currentGame === 'tetris' && (key === 'ArrowUp' || key === 'Enter')) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const rot = tPiece[0].map((_, i) => tPiece.map(row => row[i]).reverse());
+    const shift = [0, -1, 1, -2, 2].find(d => !tCollide(rot, tX + d, tY));
+    if (shift !== undefined) { tPiece = rot; tX += shift; sfx.nav(); }
+  }
+}, true);
+// Свернули приложение: пауза и сброс «залипших» кнопок
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  for (const k in keysHeld) keysHeld[k] = false;
+  openPauseModal();
+});
+// Для кнопки «Назад» из Android-кода
+window.tvBack = () => {
+  for (const type of ['keydown', 'keyup'])
+    document.body.dispatchEvent(new KeyboardEvent(type, { key: 'Escape', bubbles: true }));
+};
+</script>
 </body>
 </html>
