@@ -140,8 +140,8 @@ class TankGame : MiniGame() {
 
     override fun draw(c: Canvas) {
         c.drawColor(0xFF101B2A.toInt())
-        for (i in 0..12) c.gRBox(i*160f, 0f, 2f, GH, 0x182B4668)
-        for (i in 0..7) c.gRBox(0f, i*150f, GW, 2f, 0x182B4668)
+        for (i in 0..12) c.gRBox(i*160f, 0f, 2f, GH, 0f, 0x182B4668)
+        for (i in 0..7) c.gRBox(0f, i*150f, GW, 2f, 0f, 0x182B4668)
         c.gRBox(60f, 65f, 440f, 94f, 22f, 0xCC08111F.toInt())
         c.gLabel("TANK BATTLE", 88f, 126f, 34f, Pal.CYAN, Paint.Align.LEFT)
         c.gLabel("УРОВЕНЬ $level", 570f, 120f, 34f, Pal.TEXT, Paint.Align.LEFT)
