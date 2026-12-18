@@ -37,7 +37,14 @@
             android:screenOrientation="landscape" />
 
         <activity
-            android:name=".RunnerActivity"
+            android:name=".SeaActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
+
+        <activity
+            android:name=".ArenaActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:screenOrientation="landscape"
